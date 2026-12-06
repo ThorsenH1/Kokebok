@@ -1,16 +1,24 @@
-# Kokebok - Familiens Kokebok App
-
-## Files
-- index.html
-- style.css
-- app.js
-- firebase-config.js
-- manifest.json
-- sw.js
-- firestore.rules
-- deploy.bat
-
-## Ignore
+# Dependencies & build
 node_modules/
+dist/
+agent/node_modules/
+agent/.tmp/
+
+# Secrets & local credentials (NEVER commit!)
+.env
+.env.local
+.env.*.local
+agent/service-account.json
+agent/*.json.key
+*firebase-adminsdk*.json
+
+# Firebase local cache
+.firebase/
+firebase-debug.log
+firestore-debug.log
+
+# OS & editor
 .DS_Store
+Thumbs.db
 *.log
+.claude/

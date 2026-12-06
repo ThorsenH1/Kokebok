@@ -1,0 +1,227 @@
+export interface Category {
+  id: string;
+  name: string;
+  icon: string;
+}
+
+export interface Recipe {
+  id: string;
+  name: string;
+  category: string;
+  bookId: string | null;
+  source: string;
+  ingredients: string;
+  instructions: string;
+  servings: string;
+  prepTime: string;
+  notes: string;
+  tags: string[];
+  images: string[];
+  imageRotations?: Record<number, number>;
+  favorite?: boolean;
+  aiGenerated?: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type RecipeInput = Omit<Recipe, 'id' | 'createdAt' | 'updatedAt'>;
+
+export interface Cookbook {
+  id: string;
+  name: string;
+  description: string;
+  owner: string;
+  year: string;
+  coverImage: string | null;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type CookbookInput = Omit<Cookbook, 'id' | 'createdAt' | 'updatedAt'>;
+
+export interface MealPlanEntry {
+  name: string;
+  recipeId?: string;
+  ingredients?: string;
+}
+
+export type MealPlan = Record<string, MealPlanEntry>;
+
+export interface ShoppingItem {
+  text: string;
+  checked: boolean;
+  addedAt?: number;
+  category?: string;
+}
+
+export type PantryCategory =
+  | 'meieri'
+  | 'gronnsaker'
+  | 'kjott_fisk'
+  | 'torrvarer'
+  | 'krydder'
+  | 'fryser'
+  | 'annet';
+
+export interface PantryItem {
+  id: string;
+  name: string;
+  quantity: number;
+  unit: string;
+  category: PantryCategory;
+  expiryDate?: string; // YYYY-MM-DD
+  notes?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface UserSettings {
+  darkMode: boolean;
+  fontSize: 'small' | 'normal' | 'large';
+  profilePublic: boolean;
+}
+
+export interface PublicProfile {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoURL: string | null;
+  isPublic?: boolean;
+}
+
+export interface Friend {
+  id: string;
+  friendUid: string;
+  email: string;
+  displayName: string;
+  photoURL: string | null;
+  addedAt?: unknown;
+}
+
+export interface FriendRequest {
+  id: string;
+  fromUid: string;
+  fromEmail: string;
+  fromName: string;
+  fromPhoto: string | null;
+  toUid: string;
+  toEmail: string;
+  status: 'pending' | 'accepted' | 'declined';
+  createdAt?: unknown;
+}
+
+export interface SharedRecipe {
+  id: string;
+  fromUid: string;
+  fromName: string;
+  fromEmail?: string;
+  toUid: string;
+  recipe: Partial<Recipe>;
+  viewed?: boolean;
+  accepted?: boolean;
+  sharedAt?: unknown;
+}
+
+export interface SharedCookbook {
+  id: string;
+  fromUid: string;
+  fromName: string;
+  fromEmail?: string;
+  toUid: string;
+  cookbookName: string;
+  cookbook: Partial<Cookbook>;
+  recipes: Partial<Recipe>[];
+  viewed?: boolean;
+  accepted?: boolean;
+  sharedAt?: unknown;
+}
+
+export interface AiAgentStatus {
+  online: boolean;
+  lastSeen?: unknown;
+  agentName?: string;
+  activeModel?: string;
+  version?: string;
+}
+
+export interface AiConfig {
+  ownerUid: string;
+  ownerEmail: string;
+  allowedEmails: string[];
+  dailyLimit: number;
+  updatedAt?: unknown;
+}
+
+export type AiJobStatus = 'pending' | 'processing' | 'completed' | 'failed';
+
+export interface ParsedRecipeResult {
+  name: string;
+  category: string;
+  source: string;
+  ingredients: string;
+  instructions: string;
+  servings: string;
+  prepTime: string;
+  notes: string;
+  tags: string[];
+}
+
+export interface AiJob {
+  id: string;
+  uid: string;
+  userEmail: string;
+  status: AiJobStatus;
+  mode: 'auto_save' | 'preview';
+  bookId: string | null;
+  hint?: string;
+  images: string[];
+  rawText?: string;
+  progress?: string;
+  modelUsed?: string;
+  recipeId?: string;
+  result?: ParsedRecipeResult;
+  error?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type AppRoute =
+  | { view: 'dashboard' }
+  | { view: 'recipes'; categoryId?: string; favoritesOnly?: boolean; search?: string }
+  | { view: 'recipe-detail'; recipeId: string }
+  | { view: 'recipe-editor'; recipeId?: string; prefill?: Partial<RecipeInput> }
+  | { view: 'ai-scanner'; bookId?: string }
+  | { view: 'books' }
+  | { view: 'book-detail'; bookId: string }
+  | { view: 'book-editor'; bookId?: string }
+  | { view: 'planner'; tab?: 'mealplan' | 'shopping' }
+  | { view: 'pantry' }
+  | { view: 'friends' }
+  | { view: 'settings' };
+
+export const DEFAULT_CATEGORIES: Category[] = [
+  { id: 'forrett', name: 'Forretter', icon: '🥗' },
+  { id: 'hovedrett', name: 'Hovedretter', icon: '🍽️' },
+  { id: 'dessert', name: 'Desserter', icon: '🍰' },
+  { id: 'bakst', name: 'Bakst', icon: '🥧' },
+  { id: 'supe', name: 'Supper & Gryter', icon: '🍲' },
+  { id: 'salat', name: 'Salater', icon: '🥬' },
+  { id: 'fisk', name: 'Fisk & Sjømat', icon: '🐟' },
+  { id: 'kjott', name: 'Kjøtt', icon: '🥩' },
+  { id: 'vegetar', name: 'Vegetar', icon: '🥕' },
+  { id: 'drikke', name: 'Drikke', icon: '🍹' },
+  { id: 'sylting', name: 'Sylting & Konservering', icon: '🫙' },
+  { id: 'jul', name: 'Julemat', icon: '🎄' },
+  { id: 'tradisjon', name: 'Tradisjonsmat', icon: '📜' },
+  { id: 'annet', name: 'Annet', icon: '📝' },
+];
+
+export const PANTRY_CATEGORIES: { id: PantryCategory; label: string; icon: string }[] = [
+  { id: 'meieri', label: 'Meieri & Egg', icon: '🥛' },
+  { id: 'gronnsaker', label: 'Frukt & Grønt', icon: '🥕' },
+  { id: 'kjott_fisk', label: 'Kjøtt & Fisk', icon: '🐟' },
+  { id: 'torrvarer', label: 'Tørrvarer & Baking', icon: '🌾' },
+  { id: 'krydder', label: 'Krydder & Oljer', icon: '🧂' },
+  { id: 'fryser', label: 'Fryser', icon: '❄️' },
+  { id: 'annet', label: 'Annet', icon: '🫙' },
+];
