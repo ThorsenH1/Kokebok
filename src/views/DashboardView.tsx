@@ -53,14 +53,22 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
             type="button"
             className="btn"
             style={{ background: '#FAF8F4', color: '#235347' }}
-            onClick={() => onNavigate({ view: 'ai-scanner' })}
+            onClick={() => onNavigate({ view: 'ai-scanner', tab: 'recipe' })}
           >
-            <ScanLine size={18} /> Skann med AI
+            <ScanLine size={18} /> Skann oppskrift
           </button>
           <button
             type="button"
             className="btn"
             style={{ background: 'rgba(255,255,255,0.14)', color: '#FAF8F4', borderColor: 'rgba(255,255,255,0.28)' }}
+            onClick={() => onNavigate({ view: 'ai-scanner', tab: 'fridge' })}
+          >
+            <Sparkles size={18} /> Skann kjøleskap
+          </button>
+          <button
+            type="button"
+            className="btn"
+            style={{ background: 'rgba(255,255,255,0.1)', color: '#FAF8F4', borderColor: 'rgba(255,255,255,0.22)' }}
             onClick={() => onNavigate({ view: 'recipe-editor' })}
           >
             <Plus size={18} /> Skriv selv

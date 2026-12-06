@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { decodeImageDataUrl, normalizeParsedRecipe } from '../agent/recipe-schema.mjs';
+import {
+  decodeImageDataUrl,
+  mergeShoppingItems,
+  normalizeFridgeScanResult,
+  normalizeParsedRecipe,
+} from '../agent/recipe-schema.mjs';
 
 describe('T3 Code AI recipe-schema normalizer', () => {
   it('normalizes valid parsed recipe and falls back invalid categories to annet', () => {
@@ -25,6 +30,39 @@ describe('T3 Code AI recipe-schema normalizer', () => {
 
   it('throws when recipe name is missing', () => {
     expect(() => normalizeParsedRecipe({ name: '   ' })).toThrow();
+  });
+
+  it('normalizes fridge scan output and deduplicates detected & missing items', () => {
+    const out = normalizeFridgeScanResult({
+      summary: 'Fant 2 varer, mangler 2 til taco.',
+      detectedItems: [
+        { name: 'Melk', quantity: 1, unit: 'liter', category: 'meieri' },
+        { name: 'melk', quantity: 2, unit: 'liter', category: 'meieri' },
+        { name: 'Gulrot', quantity: 4, unit: 'stk', category: 'ukjent' },
+      ],
+      alreadyHaveItems: ['Melk', 'Melk'],
+      missingShoppingItems: ['- 400 g kjøttdeig', '1 pk tacolefser', '400 g kjøttdeig'],
+    });
+
+    expect(out.detectedItems).toHaveLength(2);
+    expect(out.detectedItems[1].category).toBe('annet');
+    expect(out.alreadyHaveItems).toEqual(['Melk']);
+    expect(out.missingShoppingItems).toEqual(['400 g kjøttdeig', '1 pk tacolefser']);
+  });
+
+  it('merges missing items into shopping list without duplicating existing entries', () => {
+    const merged = mergeShoppingItems(
+      [{ text: 'Melk', checked: false }, { text: '400 g kjøttdeig', checked: true }],
+      ['400 g kjøttdeig', '1 pk tacolefser', 'Avokado']
+    );
+
+    expect(merged.addedCount).toBe(2);
+    expect(merged.items.map((i) => i.text)).toEqual([
+      'Melk',
+      '400 g kjøttdeig',
+      '1 pk tacolefser',
+      'Avokado',
+    ]);
   });
 
   it('decodes base64 JPEG data URLs and rejects invalid formats', () => {

@@ -65,7 +65,12 @@ function AuthenticatedApp() {
         />
       )}
       {route.view === 'ai-scanner' && (
-        <AiScannerView initialBookId={route.bookId} onNavigate={navigate} />
+        <AiScannerView
+          key={`${route.tab || 'recipe'}-${route.bookId || ''}`}
+          initialBookId={route.bookId}
+          initialTab={route.tab}
+          onNavigate={navigate}
+        />
       )}
       {route.view === 'books' && <BooksView onNavigate={navigate} />}
       {route.view === 'book-detail' && (

@@ -153,6 +153,7 @@ export interface AiConfig {
 }
 
 export type AiJobStatus = 'pending' | 'processing' | 'completed' | 'failed';
+export type AiJobType = 'recipe' | 'fridge';
 
 export interface ParsedRecipeResult {
   name: string;
@@ -166,20 +167,43 @@ export interface ParsedRecipeResult {
   tags: string[];
 }
 
+export interface FridgeDetectedItem {
+  name: string;
+  quantity: number;
+  unit: string;
+  category: PantryCategory;
+}
+
+export interface FridgeScanResult {
+  summary: string;
+  detectedItems: FridgeDetectedItem[];
+  alreadyHaveItems: string[];
+  missingShoppingItems: string[];
+}
+
 export interface AiJob {
   id: string;
   uid: string;
   userEmail: string;
+  jobType?: AiJobType;
   status: AiJobStatus;
   mode: 'auto_save' | 'preview';
   bookId: string | null;
   hint?: string;
   images: string[];
   rawText?: string;
+  desiredMealsText?: string;
+  desiredRecipes?: Array<{ name: string; ingredients: string }>;
+  existingPantry?: Array<{ name: string; quantity: number; unit: string }>;
+  addToPantry?: boolean;
+  addMissingToShoppingList?: boolean;
   progress?: string;
   modelUsed?: string;
   recipeId?: string;
   result?: ParsedRecipeResult;
+  fridgeResult?: FridgeScanResult;
+  pantryAddedCount?: number;
+  shoppingAddedCount?: number;
   error?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -190,7 +214,7 @@ export type AppRoute =
   | { view: 'recipes'; categoryId?: string; favoritesOnly?: boolean; search?: string }
   | { view: 'recipe-detail'; recipeId: string }
   | { view: 'recipe-editor'; recipeId?: string; prefill?: Partial<RecipeInput> }
-  | { view: 'ai-scanner'; bookId?: string }
+  | { view: 'ai-scanner'; bookId?: string; tab?: AiJobType }
   | { view: 'books' }
   | { view: 'book-detail'; bookId: string }
   | { view: 'book-editor'; bookId?: string }

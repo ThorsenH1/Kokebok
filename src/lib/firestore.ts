@@ -414,12 +414,43 @@ export async function createAiScanJob(input: {
   const ref = await addDoc(collection(db, 'aiJobs'), {
     uid: input.uid,
     userEmail: input.userEmail.toLowerCase(),
+    jobType: 'recipe',
     status: 'pending',
     mode: input.mode,
     bookId: input.bookId || null,
     hint: input.hint?.trim() || '',
     images: input.images,
     rawText: input.rawText?.trim() || '',
+    progress: 'Venter på lokal T3 Code-agent...',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  return ref.id;
+}
+
+export async function createFridgeScanJob(input: {
+  uid: string;
+  userEmail: string;
+  images: string[];
+  desiredMealsText: string;
+  desiredRecipes: Array<{ name: string; ingredients: string }>;
+  existingPantry: Array<{ name: string; quantity: number; unit: string }>;
+  addToPantry: boolean;
+  addMissingToShoppingList: boolean;
+}): Promise<string> {
+  const ref = await addDoc(collection(db, 'aiJobs'), {
+    uid: input.uid,
+    userEmail: input.userEmail.toLowerCase(),
+    jobType: 'fridge',
+    status: 'pending',
+    mode: input.addToPantry || input.addMissingToShoppingList ? 'auto_save' : 'preview',
+    bookId: null,
+    images: input.images,
+    desiredMealsText: input.desiredMealsText.trim(),
+    desiredRecipes: input.desiredRecipes,
+    existingPantry: input.existingPantry,
+    addToPantry: input.addToPantry,
+    addMissingToShoppingList: input.addMissingToShoppingList,
     progress: 'Venter på lokal T3 Code-agent...',
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),

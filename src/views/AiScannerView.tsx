@@ -1,13 +1,17 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
+  BookOpen,
+  CalendarDays,
   Camera,
   CheckCircle2,
   Clock,
   FileText,
   Loader2,
+  Refrigerator,
   ScanLine,
   ShieldAlert,
+  ShoppingCart,
   Sparkles,
   Trash2,
   Upload,
@@ -15,29 +19,66 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useData } from '../contexts/DataContext';
-import { createAiScanJob, deleteAiJob } from '../lib/firestore';
+import { getWeekDays } from '../lib/dates';
+import { createAiScanJob, createFridgeScanJob, deleteAiJob } from '../lib/firestore';
 import { compressImageToBudget, getTotalImageBytes, MAX_RECIPE_IMAGE_BYTES } from '../lib/images';
-import type { AiJob, AppRoute } from '../types';
+import type { AiJob, AiJobType, AppRoute } from '../types';
 
 interface AiScannerViewProps {
   initialBookId?: string;
+  initialTab?: AiJobType;
   onNavigate: (route: AppRoute) => void;
 }
 
-export function AiScannerView({ initialBookId = '', onNavigate }: AiScannerViewProps) {
+export function AiScannerView({
+  initialBookId = '',
+  initialTab = 'recipe',
+  onNavigate,
+}: AiScannerViewProps) {
   const { user } = useAuth();
-  const { books, aiStatus, aiAgentOnline, aiConfig, aiJobs, hasAiAccess, notify } = useData();
+  const {
+    recipes,
+    books,
+    pantryItems,
+    mealPlan,
+    aiStatus,
+    aiAgentOnline,
+    aiConfig,
+    aiJobs,
+    hasAiAccess,
+    addItemsToShoppingList,
+    notify,
+  } = useData();
 
+  const [scanTab, setScanTab] = useState<AiJobType>(initialTab);
+
+  // Shared photo state
   const [images, setImages] = useState<string[]>([]);
+  const [dragActive, setDragActive] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+
+  // Recipe scan fields
   const [rawText, setRawText] = useState('');
   const [bookId, setBookId] = useState(initialBookId);
   const [hint, setHint] = useState('');
   const [mode, setMode] = useState<'auto_save' | 'preview'>('auto_save');
-  const [dragActive, setDragActive] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+
+  // Fridge scan fields
+  const [desiredMealsText, setDesiredMealsText] = useState('');
+  const [selectedRecipeIds, setSelectedRecipeIds] = useState<string[]>([]);
+  const [recipeSearch, setRecipeSearch] = useState('');
+  const [addToPantry, setAddToPantry] = useState(true);
+  const [addMissingToShoppingList, setAddMissingToShoppingList] = useState(true);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
+
+  const filteredRecipes = useMemo(() => {
+    const q = recipeSearch.trim().toLowerCase();
+    return recipes
+      .filter((r) => !q || r.name.toLowerCase().includes(q))
+      .slice(0, 18);
+  }, [recipes, recipeSearch]);
 
   const handleFiles = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
@@ -64,7 +105,7 @@ export function AiScannerView({ initialBookId = '', onNavigate }: AiScannerViewP
 
     if (added > 0) {
       setImages(current);
-      notify(`${added} oppskriftsbilde${added > 1 ? 'r' : ''} klar for AI`, 'success');
+      notify(`${added} bilde${added > 1 ? 'r' : ''} klar for AI`, 'success');
     }
   };
 
@@ -74,36 +115,119 @@ export function AiScannerView({ initialBookId = '', onNavigate }: AiScannerViewP
     handleFiles(e.dataTransfer.files);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!user?.email) return;
-    if (images.length === 0 && !rawText.trim()) {
-      notify('Legg til minst ett bilde eller lim inn oppskriftstekst', 'warning');
+  const toggleRecipeSelection = (id: string) => {
+    setSelectedRecipeIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const loadFromThisWeeksMealPlan = () => {
+    const week = getWeekDays(0);
+    const ids: string[] = [];
+    const freeMeals: string[] = [];
+
+    for (const day of week.days) {
+      const entry = mealPlan[day.dateKey];
+      if (!entry) continue;
+      if (entry.recipeId && recipes.some((r) => r.id === entry.recipeId)) {
+        if (!ids.includes(entry.recipeId)) ids.push(entry.recipeId);
+      } else if (entry.name) {
+        freeMeals.push(entry.name);
+      }
+    }
+
+    if (ids.length === 0 && freeMeals.length === 0) {
+      notify('Ingen middager er planlagt i denne ukens ukemeny ennå', 'info');
       return;
     }
 
+    setSelectedRecipeIds((prev) => Array.from(new Set([...prev, ...ids])));
+    if (freeMeals.length > 0) {
+      setDesiredMealsText((prev) =>
+        [prev.trim(), freeMeals.join(', ')].filter(Boolean).join('\n')
+      );
+    }
+    notify(`Hentet ${ids.length + freeMeals.length} måltider fra ukemenyen`, 'success');
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user?.email) return;
+
+    if (scanTab === 'recipe') {
+      if (images.length === 0 && !rawText.trim()) {
+        notify('Legg til minst ett bilde eller lim inn oppskriftstekst', 'warning');
+        return;
+      }
+
+      setSubmitting(true);
+      try {
+        await createAiScanJob({
+          uid: user.uid,
+          userEmail: user.email,
+          mode,
+          bookId: bookId || null,
+          hint,
+          images,
+          rawText,
+        });
+        setImages([]);
+        setRawText('');
+        setHint('');
+        notify(
+          aiAgentOnline
+            ? 'Sendt til lokal T3 Code AI-agent!'
+            : 'Lagt i kø — T3 Code behandler oppskriften så snart broen starter.',
+          'success'
+        );
+      } catch {
+        notify('Kunne ikke opprette AI-skanning. Sjekk at du har AI-tilgang i innstillinger.', 'error');
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    // Fridge scan submission
+    if (images.length === 0) {
+      notify('Ta eller last opp minst ett bilde av kjøleskapet / matskapet', 'warning');
+      return;
+    }
+
+    const desiredRecipes = selectedRecipeIds
+      .map((id) => recipes.find((r) => r.id === id))
+      .filter((r): r is NonNullable<typeof r> => Boolean(r))
+      .map((r) => ({ name: r.name, ingredients: r.ingredients }));
+
+    const existingPantry = pantryItems.map((p) => ({
+      name: p.name,
+      quantity: p.quantity,
+      unit: p.unit,
+    }));
+
     setSubmitting(true);
     try {
-      await createAiScanJob({
+      await createFridgeScanJob({
         uid: user.uid,
         userEmail: user.email,
-        mode,
-        bookId: bookId || null,
-        hint,
         images,
-        rawText,
+        desiredMealsText,
+        desiredRecipes,
+        existingPantry,
+        addToPantry,
+        addMissingToShoppingList,
       });
       setImages([]);
-      setRawText('');
-      setHint('');
+      setDesiredMealsText('');
+      setSelectedRecipeIds([]);
       notify(
         aiAgentOnline
-          ? 'Sendt til lokal T3 Code AI-agent! Følg fremdriften nedenfor.'
-          : 'Lagt i kø — T3 Code behandler oppskriften så snart PC-en starter.',
+          ? 'Kjøleskapsbilder sendt til T3 Code! Matkammer og handleliste oppdateres snart.'
+          : 'Lagt i kø — behandles så snart lokal T3 Code-bro er tilkoblet.',
         'success'
       );
     } catch {
-      notify('Kunne ikke opprette AI-skanning. Sjekk at du har AI-tilgang i innstillinger.', 'error');
+      notify('Kunne ikke starte kjøleskap-skanning. Sjekk AI-tilgang i innstillinger.', 'error');
     } finally {
       setSubmitting(false);
     }
@@ -122,13 +246,23 @@ export function AiScannerView({ initialBookId = '', onNavigate }: AiScannerViewP
     });
   };
 
+  const handleManualAddMissing = async (items: string[]) => {
+    const added = await addItemsToShoppingList(items);
+    notify(
+      added > 0
+        ? `La til ${added} varer på handlelisten`
+        : 'Alle varene sto allerede på handlelisten',
+      'success'
+    );
+  };
+
   return (
     <div className="stack">
       <header className="page-header" style={{ marginBottom: 0 }}>
         <div>
-          <h1>AI Oppskrifts-skanner</h1>
+          <h1>AI-skanner</h1>
           <p className="page-subtitle">
-            Last opp bilder av håndskrevne kort, kokeboksider eller lim inn tekst — din lokale T3 Code-agent legger oppskriften rett inn.
+            Bruker rimelige og raske bildemodeller lokalt gjennom T3 Code — skann oppskrifter eller hele kjøleskapet.
           </p>
         </div>
 
@@ -139,6 +273,32 @@ export function AiScannerView({ initialBookId = '', onNavigate }: AiScannerViewP
             : 'T3 Code frakoblet — oppgaver legges i kø'}
         </div>
       </header>
+
+      {/* Mode Switcher Tabs */}
+      <div className="tabs" style={{ alignSelf: 'flex-start' }}>
+        <button
+          type="button"
+          className={`tab-btn ${scanTab === 'recipe' ? 'active' : ''}`}
+          onClick={() => {
+            setScanTab('recipe');
+            setImages([]);
+          }}
+        >
+          <BookOpen size={15} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+          Skann oppskrift
+        </button>
+        <button
+          type="button"
+          className={`tab-btn ${scanTab === 'fridge' ? 'active' : ''}`}
+          onClick={() => {
+            setScanTab('fridge');
+            setImages([]);
+          }}
+        >
+          <Refrigerator size={15} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+          Skann kjøleskap → Handleliste
+        </button>
+      </div>
 
       {/* Access notice if user is not approved yet */}
       {!hasAiAccess && (
@@ -153,8 +313,8 @@ export function AiScannerView({ initialBookId = '', onNavigate }: AiScannerViewP
               </strong>
               <p style={{ margin: 0, fontSize: '0.9rem', color: 'var(--ink-secondary)' }}>
                 {!aiConfig
-                  ? 'Hvis du er eieren av den lokale T3 Code-maskinen, gå til Innstillinger → AI-tilgang for å aktivere deg som eier.'
-                  : 'Be eieren av Kokebok om å legge til e-postadressen din under Innstillinger → AI-tilgang.'}
+                  ? 'Gå til Innstillinger → Lokal T3 Code AI-agent og klikk «Aktiver meg som AI-eier».'
+                  : 'Be eieren av Kokebok om å legge til e-postadressen din under Innstillinger → Lokal T3 Code AI-agent.'}
               </p>
               {!aiConfig && (
                 <div>
@@ -183,12 +343,21 @@ export function AiScannerView({ initialBookId = '', onNavigate }: AiScannerViewP
           onDragLeave={() => setDragActive(false)}
           onDrop={handleDrop}
         >
-          <ScanLine size={34} style={{ color: 'var(--accent)', margin: '0 auto 0.65rem' }} />
+          {scanTab === 'recipe' ? (
+            <ScanLine size={34} style={{ color: 'var(--accent)', margin: '0 auto 0.65rem' }} />
+          ) : (
+            <Refrigerator size={34} style={{ color: 'var(--accent)', margin: '0 auto 0.65rem' }} />
+          )}
+
           <h3 style={{ fontSize: '1.15rem', marginBottom: '0.35rem' }}>
-            Slipp oppskriftsbilder her, eller ta bilde
+            {scanTab === 'recipe'
+              ? 'Slipp oppskriftsbilder her, eller ta bilde'
+              : 'Ta bilde av kjøleskapet, skuffene eller matskapet'}
           </h3>
           <p className="field-hint" style={{ marginBottom: '1.1rem' }}>
-            Du kan laste opp flere sider av samme oppskrift (f.eks. forside og bakside av et gammelt oppskriftskort).
+            {scanTab === 'recipe'
+              ? 'Last opp én eller flere sider av samme oppskrift (f.eks. forside og bakside).'
+              : 'Last gjerne opp 2–3 bilder (f.eks. hyller + kjøleskapsdør) så ser AI-en alt du har.'}
           </p>
 
           <div className="row" style={{ justifyContent: 'center' }}>
@@ -235,7 +404,7 @@ export function AiScannerView({ initialBookId = '', onNavigate }: AiScannerViewP
             <div className="preview-grid" style={{ justifyContent: 'center' }}>
               {images.map((src, i) => (
                 <div key={i} className="preview-thumb">
-                  <img src={src} alt={`Side ${i + 1}`} />
+                  <img src={src} alt={`Bilde ${i + 1}`} />
                   <button
                     type="button"
                     onClick={() => setImages((prev) => prev.filter((_, idx) => idx !== i))}
@@ -249,78 +418,171 @@ export function AiScannerView({ initialBookId = '', onNavigate }: AiScannerViewP
           )}
         </div>
 
-        <div className="field">
-          <label htmlFor="ai-raw-text">
-            <FileText size={14} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-            Eller lim inn rå oppskriftstekst (valgfritt)
-          </label>
-          <textarea
-            id="ai-raw-text"
-            className="textarea"
-            rows={4}
-            placeholder="Lim inn ustrukturert tekst fra SMS, e-post eller nettside, så rydder T3 Code opp ingredienser og steg..."
-            value={rawText}
-            onChange={(e) => setRawText(e.target.value)}
-          />
-        </div>
+        {scanTab === 'recipe' ? (
+          <>
+            <div className="field">
+              <label htmlFor="ai-raw-text">
+                <FileText size={14} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+                Eller lim inn rå oppskriftstekst (valgfritt)
+              </label>
+              <textarea
+                id="ai-raw-text"
+                className="textarea"
+                rows={4}
+                placeholder="Lim inn ustrukturert tekst fra SMS, e-post eller nettside, så rydder T3 Code opp ingredienser og steg..."
+                value={rawText}
+                onChange={(e) => setRawText(e.target.value)}
+              />
+            </div>
 
-        <div className="form-grid-2">
-          <div className="field">
-            <label htmlFor="ai-book">Legg inn i kokebok (valgfritt)</label>
-            <select
-              id="ai-book"
-              className="select"
-              value={bookId}
-              onChange={(e) => setBookId(e.target.value)}
-            >
-              <option value="">Ingen bestemt bok</option>
-              {books.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
-          </div>
+            <div className="form-grid-2">
+              <div className="field">
+                <label htmlFor="ai-book">Legg inn i kokebok (valgfritt)</label>
+                <select
+                  id="ai-book"
+                  className="select"
+                  value={bookId}
+                  onChange={(e) => setBookId(e.target.value)}
+                >
+                  <option value="">Ingen bestemt bok</option>
+                  {books.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-          <div className="field">
-            <label htmlFor="ai-hint">Ekstra hint til AI (valgfritt)</label>
-            <input
-              id="ai-hint"
-              className="input"
-              placeholder="F.eks. Fra mormor Astrid, 1978"
-              value={hint}
-              onChange={(e) => setHint(e.target.value)}
-            />
-          </div>
-        </div>
+              <div className="field">
+                <label htmlFor="ai-hint">Ekstra hint til AI (valgfritt)</label>
+                <input
+                  id="ai-hint"
+                  className="input"
+                  placeholder="F.eks. Fra mormor Astrid, 1978"
+                  value={hint}
+                  onChange={(e) => setHint(e.target.value)}
+                />
+              </div>
+            </div>
 
-        <div className="row-between" style={{ paddingTop: '0.35rem' }}>
-          <div className="tabs" role="radiogroup" aria-label="Lagringsmodus">
-            <button
-              type="button"
-              className={`tab-btn ${mode === 'auto_save' ? 'active' : ''}`}
-              onClick={() => setMode('auto_save')}
-            >
-              Legg rett inn i kokeboka
-            </button>
-            <button
-              type="button"
-              className={`tab-btn ${mode === 'preview' ? 'active' : ''}`}
-              onClick={() => setMode('preview')}
-            >
-              Forhåndsvis først
-            </button>
-          </div>
+            <div className="row-between" style={{ paddingTop: '0.35rem' }}>
+              <div className="tabs" role="radiogroup" aria-label="Lagringsmodus">
+                <button
+                  type="button"
+                  className={`tab-btn ${mode === 'auto_save' ? 'active' : ''}`}
+                  onClick={() => setMode('auto_save')}
+                >
+                  Legg rett inn i kokeboka
+                </button>
+                <button
+                  type="button"
+                  className={`tab-btn ${mode === 'preview' ? 'active' : ''}`}
+                  onClick={() => setMode('preview')}
+                >
+                  Forhåndsvis først
+                </button>
+              </div>
 
-          <button
-            type="submit"
-            className="btn btn-primary"
-            disabled={submitting || !hasAiAccess || (images.length === 0 && !rawText.trim())}
-          >
-            <Sparkles size={16} />
-            {submitting ? 'Sender...' : 'Start AI-skanning'}
-          </button>
-        </div>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={submitting || !hasAiAccess || (images.length === 0 && !rawText.trim())}
+              >
+                <Sparkles size={16} />
+                {submitting ? 'Sender...' : 'Skann oppskrift'}
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            {/* Fridge: Desired dishes & recipes */}
+            <div className="stack-sm">
+              <div className="row-between">
+                <label htmlFor="fridge-wish" style={{ fontWeight: 600, fontSize: '0.92rem' }}>
+                  Hva har du lyst til å lage? (AI finner det du mangler)
+                </label>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={loadFromThisWeeksMealPlan}
+                >
+                  <CalendarDays size={14} /> Hent fra ukemenyen
+                </button>
+              </div>
+              <textarea
+                id="fridge-wish"
+                className="textarea"
+                rows={3}
+                placeholder="F.eks. Taco til 4 personer på fredag, pannekaker på lørdag og frokost med rundstykker... (La stå tom hvis du bare vil fylle matkammeret)"
+                value={desiredMealsText}
+                onChange={(e) => setDesiredMealsText(e.target.value)}
+              />
+            </div>
+
+            {recipes.length > 0 && (
+              <div className="stack-sm">
+                <div className="row-between">
+                  <label style={{ fontWeight: 600, fontSize: '0.88rem', color: 'var(--ink-secondary)' }}>
+                    Velg fra dine egne oppskrifter ({selectedRecipeIds.length} valgt)
+                  </label>
+                  <input
+                    className="input"
+                    style={{ width: 210, padding: '0.35rem 0.65rem', fontSize: '0.85rem' }}
+                    placeholder="Filtrer oppskrifter..."
+                    value={recipeSearch}
+                    onChange={(e) => setRecipeSearch(e.target.value)}
+                  />
+                </div>
+                <div className="chip-row">
+                  {filteredRecipes.map((r) => {
+                    const active = selectedRecipeIds.includes(r.id);
+                    return (
+                      <button
+                        key={r.id}
+                        type="button"
+                        className={`chip ${active ? 'active' : ''}`}
+                        onClick={() => toggleRecipeSelection(r.id)}
+                      >
+                        {r.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="stack-sm" style={{ paddingTop: '0.35rem', borderTop: '1px solid var(--border)' }}>
+              <label className="row" style={{ cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={addToPantry}
+                  onChange={(e) => setAddToPantry(e.target.checked)}
+                />
+                <span>Lagre varene AI-en finner automatisk i Matkammeret</span>
+              </label>
+
+              <label className="row" style={{ cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={addMissingToShoppingList}
+                  onChange={(e) => setAddMissingToShoppingList(e.target.checked)}
+                />
+                <span>Legg automatisk manglende ingredienser rett inn i Handlelisten</span>
+              </label>
+            </div>
+
+            <div className="row" style={{ justifyContent: 'flex-end' }}>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={submitting || !hasAiAccess || images.length === 0}
+              >
+                <Sparkles size={16} />
+                {submitting ? 'Sender...' : 'Skann kjøleskap med AI'}
+              </button>
+            </div>
+          </>
+        )}
       </form>
 
       {/* Live Scan Queue & History */}
@@ -333,76 +595,149 @@ export function AiScannerView({ initialBookId = '', onNavigate }: AiScannerViewP
         {aiJobs.length === 0 ? (
           <div className="card card-pad">
             <p className="field-hint" style={{ margin: 0 }}>
-              Ingen skanninger ennå. Last opp et bilde over for å teste din lokale T3 Code-agent.
+              Ingen skanninger ennå. Last opp et bilde av en oppskrift eller kjøleskapet ditt over.
             </p>
           </div>
         ) : (
           <div className="stack-sm">
-            {aiJobs.map((job) => (
-              <div key={job.id} className="card card-pad row-between">
-                <div className="row" style={{ flex: 1, minWidth: 220 }}>
-                  {job.images[0] && (
-                    <img
-                      src={job.images[0]}
-                      alt="Skannet side"
-                      style={{ width: 52, height: 52, objectFit: 'cover', borderRadius: 8, flexShrink: 0 }}
-                    />
-                  )}
-                  <div className="stack-sm" style={{ gap: '0.2rem' }}>
-                    <div className="row" style={{ gap: '0.45rem' }}>
-                      {job.status === 'pending' && <Clock size={16} style={{ color: 'var(--warm)' }} />}
-                      {job.status === 'processing' && <Loader2 size={16} className="spin" style={{ color: 'var(--accent)' }} />}
-                      {job.status === 'completed' && <CheckCircle2 size={16} style={{ color: 'var(--success)' }} />}
-                      {job.status === 'failed' && <ShieldAlert size={16} style={{ color: 'var(--danger)' }} />}
-                      <strong>
-                        {job.result?.name ||
-                          (job.status === 'pending'
-                            ? 'Venter i kø...'
-                            : job.status === 'processing'
-                              ? 'T3 Code leser oppskriften...'
-                              : 'AI-skanning feilet')}
-                      </strong>
+            {aiJobs.map((job) => {
+              const isFridge = job.jobType === 'fridge';
+              return (
+                <div key={job.id} className="card card-pad stack-sm">
+                  <div className="row-between">
+                    <div className="row" style={{ flex: 1, minWidth: 220 }}>
+                      {job.images[0] && (
+                        <img
+                          src={job.images[0]}
+                          alt="Skannet bilde"
+                          style={{ width: 52, height: 52, objectFit: 'cover', borderRadius: 8, flexShrink: 0 }}
+                        />
+                      )}
+                      <div className="stack-sm" style={{ gap: '0.2rem' }}>
+                        <div className="row" style={{ gap: '0.45rem' }}>
+                          {job.status === 'pending' && <Clock size={16} style={{ color: 'var(--warm)' }} />}
+                          {job.status === 'processing' && <Loader2 size={16} className="spin" style={{ color: 'var(--accent)' }} />}
+                          {job.status === 'completed' && <CheckCircle2 size={16} style={{ color: 'var(--success)' }} />}
+                          {job.status === 'failed' && <ShieldAlert size={16} style={{ color: 'var(--danger)' }} />}
+                          <strong>
+                            {isFridge
+                              ? job.status === 'completed'
+                                ? `Kjøleskap-skann (${job.fridgeResult?.detectedItems.length || 0} varer funnet)`
+                                : job.status === 'failed'
+                                  ? 'Kjøleskap-skann feilet'
+                                  : 'Analyserer kjøleskapet...'
+                              : job.result?.name ||
+                                (job.status === 'pending'
+                                  ? 'Venter i kø...'
+                                  : job.status === 'processing'
+                                    ? 'T3 Code leser oppskriften...'
+                                    : 'AI-skanning feilet')}
+                          </strong>
+                        </div>
+                        <span className="field-hint">
+                          {job.status === 'failed'
+                            ? job.error || 'Ukjent feil under tolkning'
+                            : job.status === 'completed'
+                              ? `${job.fridgeResult?.summary || (job.mode === 'auto_save' ? 'Lagret automatisk i kokeboka' : 'Klar til gjennomgang')}${job.modelUsed ? ` • ${job.modelUsed}` : ''}`
+                              : job.progress || 'Behandles...'}
+                        </span>
+                      </div>
                     </div>
-                    <span className="field-hint">
-                      {job.status === 'failed'
-                        ? job.error || 'Ukjent feil under tolkning'
-                        : job.status === 'completed'
-                          ? `${job.mode === 'auto_save' ? 'Lagret automatisk i kokeboka' : 'Klar til gjennomgang'}${job.modelUsed ? ` • ${job.modelUsed}` : ''}`
-                          : job.progress || 'Behandles...'}
-                    </span>
-                  </div>
-                </div>
 
-                <div className="row">
-                  {job.status === 'completed' && job.recipeId && (
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => onNavigate({ view: 'recipe-detail', recipeId: job.recipeId! })}
+                    <div className="row">
+                      {!isFridge && job.status === 'completed' && job.recipeId && (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => onNavigate({ view: 'recipe-detail', recipeId: job.recipeId! })}
+                        >
+                          Åpne oppskrift <ArrowRight size={14} />
+                        </button>
+                      )}
+                      {!isFridge && job.status === 'completed' && !job.recipeId && job.result && (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => openPreviewInEditor(job)}
+                        >
+                          Åpne i editor <ArrowRight size={14} />
+                        </button>
+                      )}
+                      {isFridge && job.status === 'completed' && (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => onNavigate({ view: 'planner', tab: 'shopping' })}
+                        >
+                          <ShoppingCart size={14} /> Handleliste
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title="Fjern fra listen"
+                        onClick={() => deleteAiJob(job.id)}
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Rich Fridge Result Details */}
+                  {isFridge && job.status === 'completed' && job.fridgeResult && (
+                    <div
+                      className="stack-sm"
+                      style={{
+                        paddingTop: '0.65rem',
+                        borderTop: '1px solid var(--border)',
+                        fontSize: '0.88rem',
+                      }}
                     >
-                      Åpne oppskrift <ArrowRight size={14} />
-                    </button>
+                      {job.fridgeResult.detectedItems.length > 0 && (
+                        <div>
+                          <strong style={{ display: 'block', marginBottom: '0.35rem' }}>
+                            Funnet i kjøleskapet{job.pantryAddedCount ? ` (${job.pantryAddedCount} oppdatert i matkammer)` : ''}:
+                          </strong>
+                          <div className="chip-row">
+                            {job.fridgeResult.detectedItems.map((it, idx) => (
+                              <span key={idx} className="tag">
+                                {it.name} ({it.quantity} {it.unit})
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {job.fridgeResult.missingShoppingItems.length > 0 && (
+                        <div>
+                          <div className="row-between" style={{ marginBottom: '0.35rem' }}>
+                            <strong>
+                              Mangler til det du ønsker{job.shoppingAddedCount ? ` (${job.shoppingAddedCount} lagt i handlelisten)` : ''}:
+                            </strong>
+                            {!job.addMissingToShoppingList && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => handleManualAddMissing(job.fridgeResult!.missingShoppingItems)}
+                              >
+                                <ShoppingCart size={13} /> Legg i handlelisten
+                              </button>
+                            )}
+                          </div>
+                          <div className="chip-row">
+                            {job.fridgeResult.missingShoppingItems.map((m, idx) => (
+                              <span key={idx} className="tag ai">
+                                + {m}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   )}
-                  {job.status === 'completed' && !job.recipeId && job.result && (
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => openPreviewInEditor(job)}
-                    >
-                      Åpne i editor <ArrowRight size={14} />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    title="Fjern fra listen"
-                    onClick={() => deleteAiJob(job.id)}
-                  >
-                    <Trash2 size={15} />
-                  </button>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>

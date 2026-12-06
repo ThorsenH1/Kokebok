@@ -113,6 +113,13 @@ export function PantryView({ onNavigate }: PantryViewProps) {
               Hva kan jeg lage? ({recipeMatches.length})
             </button>
           </div>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => onNavigate({ view: 'ai-scanner', tab: 'fridge' })}
+          >
+            <Sparkles size={16} /> Skann kjøleskap
+          </button>
           <button type="button" className="btn btn-primary" onClick={openAdd}>
             <Plus size={16} /> Legg til vare
           </button>

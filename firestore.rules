@@ -115,12 +115,13 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // AI recipe scanning job queue
+    // AI recipe & fridge scanning job queue
     match /aiJobs/{jobId} {
       allow create: if hasAiAccess()
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.status == 'pending'
-        && request.resource.data.mode in ['auto_save', 'preview'];
+        && request.resource.data.mode in ['auto_save', 'preview']
+        && (!('jobType' in request.resource.data) || request.resource.data.jobType in ['recipe', 'fridge']);
       allow read: if isAuth() && resource.data.uid == request.auth.uid;
       allow delete: if isAuth() && resource.data.uid == request.auth.uid;
       // Only local T3 Code bridge (Admin SDK) updates status/result

@@ -3,7 +3,12 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import admin from 'firebase-admin';
-import { decodeImageDataUrl, normalizeParsedRecipe } from './recipe-schema.mjs';
+import {
+  decodeImageDataUrl,
+  mergeShoppingItems,
+  normalizeFridgeScanResult,
+  normalizeParsedRecipe,
+} from './recipe-schema.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -15,7 +20,7 @@ const T3_REPO_DIR = process.env.T3_REPO_DIR || 'C:\\t3code\\t3code';
 const T3_HOME = process.env.T3CODE_HOME || path.join(process.env.USERPROFILE || '', '.t3');
 const TMP_ROOT = path.join(__dirname, '.tmp');
 const HEARTBEAT_MS = 45_000;
-const WORKFLOW_TIMEOUT_MS = 10 * 60 * 1000;
+const WORKFLOW_TIMEOUT_MS = 8 * 60 * 1000;
 
 function findT3Binaries() {
   const binMjs = path.join(T3_REPO_DIR, 'apps', 'server', 'dist', 'bin.mjs');
@@ -28,9 +33,7 @@ function findT3Binaries() {
     throw new Error(`Fant ikke ${pnpmDir}`);
   }
 
-  const electronDir = fs
-    .readdirSync(pnpmDir)
-    .find((entry) => entry.startsWith('electron@'));
+  const electronDir = fs.readdirSync(pnpmDir).find((entry) => entry.startsWith('electron@'));
   if (!electronDir) {
     throw new Error(`Fant ikke electron@* under ${pnpmDir}`);
   }
@@ -102,8 +105,6 @@ async function waitForOutputFile(outputFile, timeoutMs) {
 async function main() {
   if (!fs.existsSync(SERVICE_ACCOUNT_PATH)) {
     console.error(`[FEIL] Mangler Firebase Service Account-nøkkel: ${SERVICE_ACCOUNT_PATH}`);
-    console.error('Last ned nøkkelen fra Firebase Console -> Project settings -> Service accounts -> Generate new private key');
-    console.error('og lagre den som agent/service-account.json');
     process.exit(1);
   }
 
@@ -124,8 +125,8 @@ async function main() {
       await statusRef.set(
         {
           online,
-          agentName: 'T3 Code Lokal Agent',
-          version: '6.0.0',
+          agentName: 'T3 Code Lokal Agent (Rimelige bildemodeller)',
+          version: '6.1.0',
           lastSeen: admin.firestore.FieldValue.serverTimestamp(),
           ...extra,
         },
@@ -163,11 +164,7 @@ async function main() {
     const startOfDay = new Date();
     startOfDay.setHours(0, 0, 0, 0);
 
-    const snap = await db
-      .collection('aiJobs')
-      .where('uid', '==', uid)
-      .get();
-
+    const snap = await db.collection('aiJobs').where('uid', '==', uid).get();
     const todayCount = snap.docs.filter((d) => {
       const data = d.data();
       const created = data.createdAt?.toMillis?.() || 0;
@@ -183,6 +180,58 @@ async function main() {
     return { allowed: true };
   }
 
+  async function upsertPantryItems(uid, detectedItems) {
+    if (!detectedItems || detectedItems.length === 0) return 0;
+    const pantryCol = db.collection('users').doc(uid).collection('pantry');
+    const existingSnap = await pantryCol.get();
+    const existingByName = new Map();
+    for (const d of existingSnap.docs) {
+      const name = String(d.data()?.name ?? '').trim().toLowerCase();
+      if (name) existingByName.set(name, d.id);
+    }
+
+    const batch = db.batch();
+    let count = 0;
+    for (const item of detectedItems) {
+      const existingId = existingByName.get(item.name.toLowerCase());
+      const ref = existingId ? pantryCol.doc(existingId) : pantryCol.doc();
+      batch.set(
+        ref,
+        {
+          name: item.name,
+          quantity: item.quantity,
+          unit: item.unit,
+          category: item.category,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          ...(existingId ? {} : { createdAt: admin.firestore.FieldValue.serverTimestamp() }),
+        },
+        { merge: true }
+      );
+      count++;
+    }
+    await batch.commit();
+    return count;
+  }
+
+  async function appendToShoppingList(uid, missingLines) {
+    if (!missingLines || missingLines.length === 0) return 0;
+    const listRef = db.collection('users').doc(uid).collection('settings').doc('shoppingList');
+    const snap = await listRef.get();
+    const existingData = snap.exists ? snap.data()?.data : [];
+    const { items, addedCount } = mergeShoppingItems(existingData, missingLines);
+
+    if (addedCount > 0) {
+      await listRef.set(
+        {
+          data: items,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        },
+        { merge: true }
+      );
+    }
+    return addedCount;
+  }
+
   async function processJob(docSnap) {
     const jobId = docSnap.id;
     if (activeJobs.has(jobId)) return;
@@ -192,7 +241,6 @@ async function main() {
     const jobDir = path.join(TMP_ROOT, jobId);
 
     try {
-      // Atomically claim the job so two listeners never double-process it
       const claimed = await db.runTransaction(async (tx) => {
         const fresh = await tx.get(jobRef);
         if (!fresh.exists || fresh.data()?.status !== 'pending') return null;
@@ -205,7 +253,8 @@ async function main() {
       });
 
       if (!claimed) return;
-      console.log(`[Kokebok Agent] Starter jobb ${jobId} fra ${claimed.userEmail}`);
+      const jobType = claimed.jobType === 'fridge' ? 'fridge' : 'recipe';
+      console.log(`[Kokebok Agent] Starter ${jobType}-jobb ${jobId} fra ${claimed.userEmail}`);
 
       const quota = await checkDailyQuota(claimed.uid, claimed.userEmail);
       if (!quota.allowed) {
@@ -228,6 +277,70 @@ async function main() {
       }
 
       const outputFile = path.join(jobDir, 'result.json');
+
+      if (jobType === 'fridge') {
+        await jobRef.update({
+          progress: 'T3 Code analyserer kjøleskapet og sjekker hva du mangler...',
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+
+        const workflowInput = {
+          jobId,
+          projectPath: PROJECT_ROOT,
+          imagePaths,
+          desiredMealsText: claimed.desiredMealsText || '',
+          desiredRecipes: Array.isArray(claimed.desiredRecipes) ? claimed.desiredRecipes : [],
+          existingPantry: Array.isArray(claimed.existingPantry) ? claimed.existingPantry : [],
+          outputFile,
+        };
+
+        await runT3Cli(binaries, [
+          'workflow',
+          'start',
+          'kokebok-kjoleskap',
+          '--input',
+          JSON.stringify(workflowInput),
+          '--key',
+          `kokebok-fridge-${jobId}`,
+        ]);
+
+        const output = await waitForOutputFile(outputFile, WORKFLOW_TIMEOUT_MS);
+        if (!output.ok) {
+          throw new Error(output.error || 'T3 Code kunne ikke analysere kjøleskapet');
+        }
+
+        const fridgeResult = normalizeFridgeScanResult(output.fridgeResult);
+        let pantryAddedCount = 0;
+        let shoppingAddedCount = 0;
+
+        if (claimed.addToPantry !== false) {
+          pantryAddedCount = await upsertPantryItems(claimed.uid, fridgeResult.detectedItems);
+        }
+        if (claimed.addMissingToShoppingList !== false) {
+          shoppingAddedCount = await appendToShoppingList(
+            claimed.uid,
+            fridgeResult.missingShoppingItems
+          );
+        }
+
+        await jobRef.update({
+          status: 'completed',
+          progress: fridgeResult.summary,
+          modelUsed: output.modelUsed || 'T3 Code',
+          fridgeResult,
+          pantryAddedCount,
+          shoppingAddedCount,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+
+        await publishStatus(true, { activeModel: output.modelUsed || 'T3 Code' });
+        console.log(
+          `[Kokebok Agent] Fullførte kjøleskap-jobb ${jobId}: ${pantryAddedCount} i matkammer, ${shoppingAddedCount} på handleliste (${output.modelUsed})`
+        );
+        return;
+      }
+
+      // Default: recipe scan
       const workflowInput = {
         jobId,
         projectPath: PROJECT_ROOT,
@@ -286,7 +399,7 @@ async function main() {
       });
 
       await publishStatus(true, { activeModel: output.modelUsed || 'T3 Code' });
-      console.log(`[Kokebok Agent] Fullførte jobb ${jobId} -> "${recipe.name}" (${output.modelUsed})`);
+      console.log(`[Kokebok Agent] Fullførte oppskrift-jobb ${jobId} -> "${recipe.name}" (${output.modelUsed})`);
     } catch (err) {
       console.error(`[Kokebok Agent] Jobb ${jobId} feilet:`, err.message);
       await jobRef
@@ -302,7 +415,7 @@ async function main() {
     }
   }
 
-  console.log('[Kokebok Agent] Lytter i sanntid på Firestore aiJobs (status == pending)...');
+  console.log('[Kokebok Agent] Lytter i sanntid på Firestore aiJobs (oppskrift + kjøleskap)...');
   db.collection('aiJobs')
     .where('status', '==', 'pending')
     .onSnapshot(
