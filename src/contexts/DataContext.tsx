@@ -14,6 +14,7 @@ import type {
   AiConfig,
   AiJob,
   Category,
+  ChatMessage,
   Cookbook,
   Friend,
   FriendRequest,
@@ -50,6 +51,7 @@ interface DataContextValue {
   aiAgentOnline: boolean;
   aiConfig: AiConfig | null;
   aiJobs: AiJob[];
+  aiChat: ChatMessage[];
   hasAiAccess: boolean;
   isAiOwner: boolean;
   unreadSocialCount: number;
@@ -89,6 +91,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const [aiStatus, setAiStatus] = useState<AiAgentStatus | null>(null);
   const [aiConfig, setAiConfig] = useState<AiConfig | null>(null);
   const [aiJobs, setAiJobs] = useState<AiJob[]>([]);
+  const [aiChat, setAiChat] = useState<ChatMessage[]>([]);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
@@ -121,6 +124,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       setAiStatus(null);
       setAiConfig(null);
       setAiJobs([]);
+      setAiChat([]);
       return;
     }
 
@@ -140,6 +144,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       onAiStatus: setAiStatus,
       onAiConfig: setAiConfig,
       onAiJobs: setAiJobs,
+      onAiChat: setAiChat,
     });
   }, [user]);
 
@@ -256,6 +261,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         aiAgentOnline,
         aiConfig,
         aiJobs,
+        aiChat,
         hasAiAccess,
         isAiOwner,
         unreadSocialCount,

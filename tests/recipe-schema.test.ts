@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  computePantryDeductions,
   decodeImageDataUrl,
   mergeShoppingItems,
+  normalizeChatAgentResult,
   normalizeFridgeScanResult,
   normalizeParsedRecipe,
 } from '../agent/recipe-schema.mjs';
@@ -71,5 +73,46 @@ describe('T3 Code AI recipe-schema normalizer', () => {
     expect(decoded.ext).toBe('jpg');
     expect(decoded.buffer.toString()).toBe('hello');
     expect(() => decodeImageDataUrl('https://evil.example/img.jpg')).toThrow();
+  });
+
+  it('normalizes chat agent result and computes pantry deductions cleanly', () => {
+    const chat = normalizeChatAgentResult({
+      reply: 'Her er en rask omelett!',
+      recipesToSave: [
+        {
+          name: 'Omelett',
+          category: 'hovedrett',
+          source: 'Kjøkken-AI',
+          ingredients: '3 egg\n1 dl melk',
+          instructions: '1. Pisk og stek.',
+          servings: '2',
+          prepTime: '10',
+          notes: '',
+          tags: ['rask'],
+        },
+      ],
+      shoppingToAdd: ['- 1 pk ost'],
+      pantryToAdd: [],
+      pantryToDeduct: [
+        { name: 'egg', amount: 3, removeAll: false },
+        { name: 'fløte', amount: 1, removeAll: true },
+      ],
+      mealPlanUpdates: [{ dateKey: '2026-12-08', mealName: 'Omelett', ingredients: '3 egg' }],
+      suggestedPrompts: ['Lag dessert'],
+    });
+
+    expect(chat.recipesToSave).toHaveLength(1);
+    expect(chat.shoppingToAdd).toEqual(['1 pk ost']);
+    expect(chat.mealPlanUpdates).toHaveLength(1);
+
+    const diff = computePantryDeductions(
+      [
+        { id: '1', name: 'Egg', quantity: 6 },
+        { id: '2', name: 'Matfløte', quantity: 3 },
+      ],
+      chat.pantryToDeduct
+    );
+    expect(diff.toUpdate).toEqual([{ id: '1', name: 'Egg', quantity: 3 }]);
+    expect(diff.toDelete).toEqual([{ id: '2', name: 'Matfløte' }]);
   });
 });

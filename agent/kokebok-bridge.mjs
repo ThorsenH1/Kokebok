@@ -4,8 +4,10 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import admin from 'firebase-admin';
 import {
+  computePantryDeductions,
   decodeImageDataUrl,
   mergeShoppingItems,
+  normalizeChatAgentResult,
   normalizeFridgeScanResult,
   normalizeParsedRecipe,
 } from './recipe-schema.mjs';
@@ -232,6 +234,52 @@ async function main() {
     return addedCount;
   }
 
+  async function applyPantryDeductions(uid, deductions) {
+    if (!deductions || deductions.length === 0) return { removed: 0, updated: 0 };
+    const pantryCol = db.collection('users').doc(uid).collection('pantry');
+    const snap = await pantryCol.get();
+    const existing = snap.docs.map((d) => ({
+      id: d.id,
+      name: String(d.data()?.name ?? ''),
+      quantity: Number(d.data()?.quantity ?? 1),
+    }));
+
+    const { toDelete, toUpdate } = computePantryDeductions(existing, deductions);
+    if (toDelete.length === 0 && toUpdate.length === 0) {
+      return { removed: 0, updated: 0 };
+    }
+
+    const batch = db.batch();
+    for (const item of toDelete) {
+      batch.delete(pantryCol.doc(item.id));
+    }
+    for (const item of toUpdate) {
+      batch.set(
+        pantryCol.doc(item.id),
+        { quantity: item.quantity, updatedAt: admin.firestore.FieldValue.serverTimestamp() },
+        { merge: true }
+      );
+    }
+    await batch.commit();
+    return { removed: toDelete.length, updated: toUpdate.length };
+  }
+
+  async function applyMealPlanUpdates(uid, updates) {
+    if (!updates || updates.length === 0) return 0;
+    const ref = db.collection('users').doc(uid).collection('settings').doc('mealPlan');
+    const snap = await ref.get();
+    const current = (snap.exists ? snap.data()?.data : null) || {};
+    const next = { ...current };
+    for (const u of updates) {
+      next[u.dateKey] = {
+        name: u.mealName,
+        ...(u.ingredients ? { ingredients: u.ingredients } : {}),
+      };
+    }
+    await ref.set({ data: next, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+    return updates.length;
+  }
+
   async function processJob(docSnap) {
     const jobId = docSnap.id;
     if (activeJobs.has(jobId)) return;
@@ -253,7 +301,12 @@ async function main() {
       });
 
       if (!claimed) return;
-      const jobType = claimed.jobType === 'fridge' ? 'fridge' : 'recipe';
+      const jobType =
+        claimed.jobType === 'fridge'
+          ? 'fridge'
+          : claimed.jobType === 'chat'
+            ? 'chat'
+            : 'recipe';
       console.log(`[Kokebok Agent] Starter ${jobType}-jobb ${jobId} fra ${claimed.userEmail}`);
 
       const quota = await checkDailyQuota(claimed.uid, claimed.userEmail);
@@ -277,6 +330,133 @@ async function main() {
       }
 
       const outputFile = path.join(jobDir, 'result.json');
+
+      if (jobType === 'chat') {
+        await jobRef.update({
+          progress: 'Kjøkken-AI sjekker kjøleskapet og kokeboka di...',
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+
+        const ctx = claimed.contextSnapshot || {};
+        const mealPlanObj = ctx.mealPlan && typeof ctx.mealPlan === 'object' ? ctx.mealPlan : {};
+        const mealPlanSummary = Object.entries(mealPlanObj)
+          .slice(0, 14)
+          .map(([d, v]) => `- ${d}: ${v?.name || ''}`)
+          .join('\n');
+
+        const workflowInput = {
+          jobId,
+          projectPath: PROJECT_ROOT,
+          prompt: claimed.chatPrompt || '',
+          imagePaths,
+          history: Array.isArray(claimed.chatHistory) ? claimed.chatHistory : [],
+          today: ctx.today || new Date().toISOString().slice(0, 10),
+          pantry: Array.isArray(ctx.pantry) ? ctx.pantry : [],
+          recipes: Array.isArray(ctx.recipes) ? ctx.recipes : [],
+          shoppingList: Array.isArray(ctx.shoppingList) ? ctx.shoppingList : [],
+          mealPlanSummary,
+          outputFile,
+        };
+
+        await runT3Cli(binaries, [
+          'workflow',
+          'start',
+          'kokebok-chat',
+          '--input',
+          JSON.stringify(workflowInput),
+          '--key',
+          `kokebok-chat-${jobId}`,
+        ]);
+
+        const output = await waitForOutputFile(outputFile, WORKFLOW_TIMEOUT_MS);
+        if (!output.ok) {
+          throw new Error(output.error || 'Kjøkken-AI kunne ikke svare');
+        }
+
+        const chatResult = normalizeChatAgentResult(output.chatResult);
+        const executedActions = [];
+
+        for (const r of chatResult.recipesToSave) {
+          const rRef = await db.collection('users').doc(claimed.uid).collection('recipes').add({
+            ...r,
+            bookId: null,
+            images: [],
+            aiGenerated: true,
+            createdAt: admin.firestore.FieldValue.serverTimestamp(),
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+          executedActions.push({
+            type: 'save_recipe',
+            label: `Lagret «${r.name}»`,
+            recipeId: rRef.id,
+          });
+        }
+
+        if (chatResult.shoppingToAdd.length > 0) {
+          const added = await appendToShoppingList(claimed.uid, chatResult.shoppingToAdd);
+          if (added > 0) {
+            executedActions.push({
+              type: 'add_shopping',
+              label: `La til ${added} varer på handlelisten`,
+            });
+          }
+        }
+
+        if (chatResult.pantryToAdd.length > 0) {
+          const count = await upsertPantryItems(claimed.uid, chatResult.pantryToAdd);
+          if (count > 0) {
+            executedActions.push({
+              type: 'update_pantry',
+              label: `La til ${count} varer i matkammeret`,
+            });
+          }
+        }
+
+        if (chatResult.pantryToDeduct.length > 0) {
+          const { removed, updated } = await applyPantryDeductions(
+            claimed.uid,
+            chatResult.pantryToDeduct
+          );
+          if (removed + updated > 0) {
+            executedActions.push({
+              type: 'deduct_pantry',
+              label: `Oppdaterte matkammeret (${removed} fjernet, ${updated} justert)`,
+            });
+          }
+        }
+
+        if (chatResult.mealPlanUpdates.length > 0) {
+          const count = await applyMealPlanUpdates(claimed.uid, chatResult.mealPlanUpdates);
+          if (count > 0) {
+            executedActions.push({
+              type: 'set_meal_plan',
+              label: `Oppdaterte ukemenyen (${count} dag${count > 1 ? 'er' : ''})`,
+            });
+          }
+        }
+
+        await db.collection('users').doc(claimed.uid).collection('aiChat').add({
+          role: 'assistant',
+          text: chatResult.reply,
+          modelUsed: output.modelUsed || 'T3 Code',
+          executedActions,
+          suggestedPrompts: chatResult.suggestedPrompts,
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+
+        await jobRef.update({
+          status: 'completed',
+          progress: 'Svarte i Kjøkken-AI',
+          modelUsed: output.modelUsed || 'T3 Code',
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+
+        await publishStatus(true, { activeModel: output.modelUsed || 'T3 Code' });
+        console.log(
+          `[Kokebok Agent] Fullførte chat-jobb ${jobId} (${executedActions.length} handlinger, ${output.modelUsed})`
+        );
+        return;
+      }
 
       if (jobType === 'fridge') {
         await jobRef.update({

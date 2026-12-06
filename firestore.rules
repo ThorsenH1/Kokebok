@@ -55,6 +55,10 @@ service cloud.firestore {
         allow read, write: if isOwner(userId);
       }
 
+      match /aiChat/{messageId} {
+        allow read, write: if isOwner(userId);
+      }
+
       // Two-way friend creation when accepting a friend request
       match /friends/{friendId} {
         allow read, write: if isOwner(userId);
@@ -115,13 +119,13 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // AI recipe & fridge scanning job queue
+    // AI recipe, fridge & chat job queue
     match /aiJobs/{jobId} {
       allow create: if hasAiAccess()
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.status == 'pending'
         && request.resource.data.mode in ['auto_save', 'preview']
-        && (!('jobType' in request.resource.data) || request.resource.data.jobType in ['recipe', 'fridge']);
+        && (!('jobType' in request.resource.data) || request.resource.data.jobType in ['recipe', 'fridge', 'chat']);
       allow read: if isAuth() && resource.data.uid == request.auth.uid;
       allow delete: if isAuth() && resource.data.uid == request.auth.uid;
       // Only local T3 Code bridge (Admin SDK) updates status/result

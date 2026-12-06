@@ -10,6 +10,7 @@ import { RecipesView } from './views/RecipesView';
 import { RecipeDetailView } from './views/RecipeDetailView';
 import { RecipeEditorView } from './views/RecipeEditorView';
 import { AiScannerView } from './views/AiScannerView';
+import { AiChatView } from './views/AiChatView';
 import { BooksView } from './views/BooksView';
 import { BookDetailView } from './views/BookDetailView';
 import { BookEditorView } from './views/BookEditorView';
@@ -69,6 +70,13 @@ function AuthenticatedApp() {
           key={`${route.tab || 'recipe'}-${route.bookId || ''}`}
           initialBookId={route.bookId}
           initialTab={route.tab}
+          onNavigate={navigate}
+        />
+      )}
+      {route.view === 'ai-chat' && (
+        <AiChatView
+          key={route.initialPrompt || 'chat'}
+          initialPrompt={route.initialPrompt}
           onNavigate={navigate}
         />
       )}

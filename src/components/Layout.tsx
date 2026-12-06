@@ -4,6 +4,7 @@ import {
   CalendarDays,
   Clock,
   Home,
+  MessageSquare,
   Package,
   ScanLine,
   Settings,
@@ -72,6 +73,14 @@ export function Layout({ route, onNavigate, children }: LayoutProps) {
               style={{ marginLeft: 'auto' }}
               title={aiAgentOnline ? 'T3 Code AI tilkoblet' : 'T3 Code AI frakoblet (kø)'}
             />
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${isActive(['ai-chat']) ? 'active' : ''}`}
+            onClick={() => onNavigate({ view: 'ai-chat' })}
+          >
+            <MessageSquare size={18} /> Kjøkken-AI Chat
           </button>
 
           <button
@@ -146,6 +155,15 @@ export function Layout({ route, onNavigate, children }: LayoutProps) {
           </button>
 
           <div className="mobile-header-actions">
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => onNavigate({ view: 'ai-chat' })}
+              aria-label="Kjøkken-AI Chat"
+              title="Kjøkken-AI Chat"
+            >
+              <MessageSquare size={18} />
+            </button>
             <button
               type="button"
               className="icon-btn"

@@ -68,6 +68,14 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
           <button
             type="button"
             className="btn"
+            style={{ background: 'rgba(255,255,255,0.14)', color: '#FAF8F4', borderColor: 'rgba(255,255,255,0.28)' }}
+            onClick={() => onNavigate({ view: 'ai-chat' })}
+          >
+            <ArrowRight size={18} /> Spør Kjøkken-AI
+          </button>
+          <button
+            type="button"
+            className="btn"
             style={{ background: 'rgba(255,255,255,0.1)', color: '#FAF8F4', borderColor: 'rgba(255,255,255,0.22)' }}
             onClick={() => onNavigate({ view: 'recipe-editor' })}
           >

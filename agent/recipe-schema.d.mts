@@ -33,6 +33,24 @@ export declare function mergeShoppingItems(
   addedCount: number;
 };
 
+export declare function normalizeChatAgentResult(raw: unknown): {
+  reply: string;
+  recipesToSave: Array<ReturnType<typeof normalizeParsedRecipe>>;
+  shoppingToAdd: string[];
+  pantryToAdd: Array<{ name: string; quantity: number; unit: string; category: string }>;
+  pantryToDeduct: Array<{ name: string; amount: number; removeAll: boolean }>;
+  mealPlanUpdates: Array<{ dateKey: string; mealName: string; ingredients: string }>;
+  suggestedPrompts: string[];
+};
+
+export declare function computePantryDeductions(
+  existingItems: Array<{ id: string; name: string; quantity: number }>,
+  deductions: Array<{ name: string; amount: number; removeAll: boolean }>
+): {
+  toDelete: Array<{ id: string; name: string }>;
+  toUpdate: Array<{ id: string; name: string; quantity: number }>;
+};
+
 export declare function decodeImageDataUrl(dataUrl: unknown): {
   ext: string;
   buffer: Buffer;

@@ -341,6 +341,19 @@ export function RecipeDetailView({ recipeId, onNavigate }: RecipeDetailViewProps
               >
                 <ShoppingCart size={15} /> Legg til på handlelisten
               </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm no-print"
+                style={{ width: '100%', marginTop: '0.4rem' }}
+                onClick={() =>
+                  onNavigate({
+                    view: 'ai-chat',
+                    initialPrompt: `Jeg har laget "${recipe.name}" (${scale === 1 ? '1x' : `${scale}x`} oppskrift). Trekk fra ingrediensene jeg brukte fra kjøleskapet/matkammeret mitt.`,
+                  })
+                }
+              >
+                <ChefHat size={15} /> Laget denne? Trekk fra i kjøleskapet (AI)
+              </button>
             </>
           ) : (
             <p className="field-hint" style={{ marginTop: '0.75rem' }}>

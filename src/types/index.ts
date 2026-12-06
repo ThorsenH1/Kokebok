@@ -153,7 +153,24 @@ export interface AiConfig {
 }
 
 export type AiJobStatus = 'pending' | 'processing' | 'completed' | 'failed';
-export type AiJobType = 'recipe' | 'fridge';
+export type AiJobType = 'recipe' | 'fridge' | 'chat';
+
+export interface ExecutedChatAction {
+  type: 'save_recipe' | 'add_shopping' | 'update_pantry' | 'deduct_pantry' | 'set_meal_plan';
+  label: string;
+  recipeId?: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  images?: string[];
+  modelUsed?: string;
+  executedActions?: ExecutedChatAction[];
+  suggestedPrompts?: string[];
+  createdAt?: unknown;
+}
 
 export interface ParsedRecipeResult {
   name: string;
@@ -214,7 +231,8 @@ export type AppRoute =
   | { view: 'recipes'; categoryId?: string; favoritesOnly?: boolean; search?: string }
   | { view: 'recipe-detail'; recipeId: string }
   | { view: 'recipe-editor'; recipeId?: string; prefill?: Partial<RecipeInput> }
-  | { view: 'ai-scanner'; bookId?: string; tab?: AiJobType }
+  | { view: 'ai-scanner'; bookId?: string; tab?: 'recipe' | 'fridge' }
+  | { view: 'ai-chat'; initialPrompt?: string }
   | { view: 'books' }
   | { view: 'book-detail'; bookId: string }
   | { view: 'book-editor'; bookId?: string }

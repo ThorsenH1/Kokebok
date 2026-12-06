@@ -168,6 +168,139 @@ export function mergeShoppingItems(existingList, newLines) {
 }
 
 /**
+ * Validates and normalizes AI Kitchen Chat output including structured actions.
+ */
+export function normalizeChatAgentResult(raw) {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('AI-chat returnerte ugyldig resultat');
+  }
+
+  const reply = String(raw.reply ?? '').trim();
+  if (!reply) {
+    throw new Error('AI-chat returnerte tomt svar');
+  }
+
+  const recipesToSave = [];
+  if (Array.isArray(raw.recipesToSave)) {
+    for (const r of raw.recipesToSave) {
+      try {
+        recipesToSave.push(normalizeParsedRecipe(r));
+      } catch {
+        // Ignore incomplete recipe drafts
+      }
+    }
+  }
+
+  const shoppingToAdd = Array.isArray(raw.shoppingToAdd)
+    ? Array.from(
+        new Set(
+          raw.shoppingToAdd
+            .map((s) => String(s).replace(/^[-•*+]\s*/, '').trim())
+            .filter(Boolean)
+        )
+      )
+    : [];
+
+  const pantryToAdd = [];
+  if (Array.isArray(raw.pantryToAdd)) {
+    for (const item of raw.pantryToAdd) {
+      if (!item || typeof item !== 'object') continue;
+      const name = String(item.name ?? '').trim();
+      if (!name) continue;
+      const rawCat = String(item.category ?? 'annet').trim().toLowerCase();
+      pantryToAdd.push({
+        name,
+        quantity: Number(item.quantity) > 0 ? Number(item.quantity) : 1,
+        unit: String(item.unit ?? 'stk').trim() || 'stk',
+        category: VALID_PANTRY_CATEGORIES.has(rawCat) ? rawCat : 'annet',
+      });
+    }
+  }
+
+  const pantryToDeduct = [];
+  if (Array.isArray(raw.pantryToDeduct)) {
+    for (const d of raw.pantryToDeduct) {
+      if (!d || typeof d !== 'object') continue;
+      const name = String(d.name ?? '').trim();
+      if (!name) continue;
+      pantryToDeduct.push({
+        name,
+        amount: Number(d.amount) > 0 ? Number(d.amount) : 0,
+        removeAll: Boolean(d.removeAll),
+      });
+    }
+  }
+
+  const mealPlanUpdates = [];
+  if (Array.isArray(raw.mealPlanUpdates)) {
+    for (const u of raw.mealPlanUpdates) {
+      if (!u || typeof u !== 'object') continue;
+      const dateKey = String(u.dateKey ?? '').trim();
+      const mealName = String(u.mealName ?? '').trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey) || !mealName) continue;
+      mealPlanUpdates.push({
+        dateKey,
+        mealName,
+        ingredients: String(u.ingredients ?? '').trim(),
+      });
+    }
+  }
+
+  const suggestedPrompts = Array.isArray(raw.suggestedPrompts)
+    ? raw.suggestedPrompts.map((s) => String(s).trim()).filter(Boolean).slice(0, 4)
+    : [];
+
+  return {
+    reply,
+    recipesToSave,
+    shoppingToAdd,
+    pantryToAdd,
+    pantryToDeduct,
+    mealPlanUpdates,
+    suggestedPrompts,
+  };
+}
+
+/**
+ * Computes pantry updates/deletions when deducting used ingredients.
+ * Returns { toDelete: id[], toUpdate: Array<{ id, quantity, name }> }.
+ */
+export function computePantryDeductions(existingItems, deductions) {
+  const toDelete = [];
+  const toUpdate = [];
+  const handledIds = new Set();
+
+  for (const ded of deductions || []) {
+    const needle = String(ded.name ?? '').trim().toLowerCase();
+    if (!needle) continue;
+
+    // Exact match first, then substring match
+    const match =
+      existingItems.find((p) => !handledIds.has(p.id) && p.name.toLowerCase() === needle) ||
+      existingItems.find(
+        (p) =>
+          !handledIds.has(p.id) &&
+          (p.name.toLowerCase().includes(needle) || needle.includes(p.name.toLowerCase()))
+      );
+
+    if (!match) continue;
+    handledIds.add(match.id);
+
+    const currentQty = Number(match.quantity) > 0 ? Number(match.quantity) : 1;
+    const deductAmount = Number(ded.amount) > 0 ? Number(ded.amount) : currentQty;
+    const remaining = Math.round((currentQty - deductAmount) * 100) / 100;
+
+    if (ded.removeAll || remaining <= 0) {
+      toDelete.push({ id: match.id, name: match.name });
+    } else {
+      toUpdate.push({ id: match.id, name: match.name, quantity: remaining });
+    }
+  }
+
+  return { toDelete, toUpdate };
+}
+
+/**
  * Decodes a data:image/*;base64,... URL into { ext, buffer }.
  */
 export function decodeImageDataUrl(dataUrl) {

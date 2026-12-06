@@ -22,6 +22,7 @@ import type {
   AiConfig,
   AiJob,
   Category,
+  ChatMessage,
   Cookbook,
   CookbookInput,
   Friend,
@@ -462,6 +463,65 @@ export async function deleteAiJob(jobId: string): Promise<void> {
   await deleteDoc(doc(db, 'aiJobs', jobId));
 }
 
+// ===== AI Kitchen Chat =====
+export async function sendAiChatMessage(input: {
+  uid: string;
+  userEmail: string;
+  message: string;
+  images?: string[];
+  history: Array<{ role: 'user' | 'assistant'; text: string }>;
+  pantry: Array<{ id: string; name: string; quantity: number; unit: string; expiryDate?: string }>;
+  recipes: Array<{ id: string; name: string; category: string; ingredients: string }>;
+  shoppingList: Array<{ text: string; checked: boolean }>;
+  mealPlan: MealPlan;
+}): Promise<string> {
+  // 1. Save user message immediately in conversation history
+  await addDoc(userSubcollection(input.uid, 'aiChat'), {
+    role: 'user',
+    text: input.message.trim(),
+    images: input.images || [],
+    createdAt: serverTimestamp(),
+  });
+
+  // 2. Enqueue job for local T3 Code agent
+  const ref = await addDoc(collection(db, 'aiJobs'), {
+    uid: input.uid,
+    userEmail: input.userEmail.toLowerCase(),
+    jobType: 'chat',
+    status: 'pending',
+    mode: 'auto_save',
+    bookId: null,
+    images: input.images || [],
+    chatPrompt: input.message.trim(),
+    chatHistory: input.history.slice(-10),
+    contextSnapshot: {
+      pantry: input.pantry.slice(0, 80),
+      recipes: input.recipes.slice(0, 60).map((r) => ({
+        id: r.id,
+        name: r.name,
+        category: r.category,
+        ingredients: r.ingredients.slice(0, 450),
+      })),
+      shoppingList: input.shoppingList.filter((i) => !i.checked).slice(0, 50).map((i) => i.text),
+      mealPlan: input.mealPlan,
+      today: new Date().toISOString().slice(0, 10),
+    },
+    progress: 'Kjøkken-AI tenker...',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  return ref.id;
+}
+
+export async function clearAiChatHistory(uid: string, messageIds: string[]): Promise<void> {
+  if (messageIds.length === 0) return;
+  const batch = writeBatch(db);
+  for (const id of messageIds) {
+    batch.delete(doc(db, 'users', uid, 'aiChat', id));
+  }
+  await batch.commit();
+}
+
 // ===== Real-time Subscriptions =====
 export interface SubscriptionCallbacks {
   onRecipes: (recipes: Recipe[]) => void;
@@ -479,6 +539,7 @@ export interface SubscriptionCallbacks {
   onAiStatus: (status: AiAgentStatus | null) => void;
   onAiConfig: (config: AiConfig | null) => void;
   onAiJobs: (jobs: AiJob[]) => void;
+  onAiChat: (messages: ChatMessage[]) => void;
 }
 
 export function subscribeUserData(uid: string, cb: SubscriptionCallbacks): () => void {
@@ -641,6 +702,19 @@ export function subscribeUserData(uid: string, cb: SubscriptionCallbacks): () =>
         cb.onAiJobs(list);
       },
       () => cb.onAiJobs([])
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      userSubcollection(uid, 'aiChat'),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<ChatMessage, 'id'>) }))
+          .sort((a, b) => timestampToMs(a.createdAt) - timestampToMs(b.createdAt));
+        cb.onAiChat(list);
+      },
+      () => cb.onAiChat([])
     )
   );
 

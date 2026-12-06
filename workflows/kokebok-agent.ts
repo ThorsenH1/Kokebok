@@ -379,3 +379,223 @@ workflow(
     return { ok: true, modelUsed: used, summary: finalResult.summary };
   })
 );
+
+// ===== 3) KJØKKEN-AI AGENT CHAT (INSPIRASJON, OPPSKRIFTER, MATKAMMER-TREKK) =====
+
+const ChatJobPayload = Schema.Struct({
+  jobId: Schema.String,
+  projectPath: Schema.String,
+  prompt: Schema.String,
+  imagePaths: Schema.Array(Schema.String),
+  history: Schema.Array(
+    Schema.Struct({
+      role: Schema.String,
+      text: Schema.String,
+    })
+  ),
+  today: Schema.String,
+  pantry: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      quantity: Schema.Number,
+      unit: Schema.String,
+      expiryDate: Schema.optional(Schema.String),
+    })
+  ),
+  recipes: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      category: Schema.String,
+      ingredients: Schema.String,
+    })
+  ),
+  shoppingList: Schema.Array(Schema.String),
+  mealPlanSummary: Schema.String,
+  outputFile: Schema.String,
+});
+
+const ChatAgentResultSchema = Schema.Struct({
+  reply: Schema.String,
+  recipesToSave: Schema.Array(ParsedRecipeSchema),
+  shoppingToAdd: Schema.Array(Schema.String),
+  pantryToAdd: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      quantity: Schema.Number,
+      unit: Schema.String,
+      category: Schema.String,
+    })
+  ),
+  pantryToDeduct: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      amount: Schema.Number,
+      removeAll: Schema.Boolean,
+    })
+  ),
+  mealPlanUpdates: Schema.Array(
+    Schema.Struct({
+      dateKey: Schema.String,
+      mealName: Schema.String,
+      ingredients: Schema.String,
+    })
+  ),
+  suggestedPrompts: Schema.Array(Schema.String),
+});
+
+function buildChatBrief(payload: {
+  prompt: string;
+  imagePaths: readonly string[];
+  history: readonly { role: string; text: string }[];
+  today: string;
+  pantry: readonly { name: string; quantity: number; unit: string; expiryDate?: string }[];
+  recipes: readonly { name: string; category: string; ingredients: string }[];
+  shoppingList: readonly string[];
+  mealPlanSummary: string;
+}): string {
+  const parts: string[] = [
+    "Du er Kjøkken-AI, den personlige matlagings- og kokebok-agenten i Familiens Kokebok.",
+    `Dagens dato er ${payload.today}.`,
+    "IKKE endre noen kodefiler i prosjektet. Svar kun via det strukturerte JSON-svarskjemaet.",
+    "",
+  ];
+
+  if (payload.pantry.length > 0) {
+    parts.push("Brukerens kjøleskap / matkammer akkurat nå:");
+    payload.pantry.slice(0, 70).forEach((p) => {
+      parts.push(`- ${p.name}: ${p.quantity} ${p.unit}${p.expiryDate ? ` (utløper ${p.expiryDate})` : ""}`);
+    });
+    parts.push("");
+  } else {
+    parts.push("Brukerens matkammer er tomt for øyeblikket.\n");
+  }
+
+  if (payload.recipes.length > 0) {
+    parts.push("Brukerens lagrede oppskrifter i kokeboka:");
+    payload.recipes.slice(0, 45).forEach((r) => {
+      parts.push(`- ${r.name} (${r.category || "annet"}): ${r.ingredients.replace(/\n/g, ", ").slice(0, 180)}`);
+    });
+    parts.push("");
+  }
+
+  if (payload.shoppingList.length > 0) {
+    parts.push(`Allerede på handlelisten: ${payload.shoppingList.slice(0, 40).join(", ")}\n`);
+  }
+
+  if (payload.mealPlanSummary.trim()) {
+    parts.push(`Planlagt ukemeny:\n${payload.mealPlanSummary}\n`);
+  }
+
+  if (payload.history.length > 0) {
+    parts.push("Tidligere meldinger i denne samtalen:");
+    payload.history.slice(-8).forEach((m) => {
+      parts.push(`${m.role === "user" ? "Bruker" : "Kjøkken-AI"}: ${m.text}`);
+    });
+    parts.push("");
+  }
+
+  if (payload.imagePaths.length > 0) {
+    parts.push("Brukeren la ved bilde(r) du SKAL inspisere med fil-leseverktøyet ditt:");
+    payload.imagePaths.forEach((p, idx) => parts.push(`- Bilde ${idx + 1}: ${p}`));
+    parts.push("");
+  }
+
+  parts.push(`Ny melding fra brukeren:\n${payload.prompt}\n`);
+
+  parts.push(
+    "Regler for svaret ditt (norsk bokmål):",
+    "- `reply`: Varmt, konkret og nyttig svar. Prioriter råvarer i kjøleskapet (spesielt de som snart går ut på dato) når brukeren ber om middagstips.",
+    "- Bruk handlingsfeltene BARE når brukeren ber om det eller det er tydelig ønsket (la dem ellers være tomme lister `[]`):",
+    "  - `recipesToSave`: Legg kun inn oppskrift her når brukeren ber om å lagre/legge til en oppskrift i kokeboka (gyldig `category` fra: " + VALID_RECIPE_CATEGORIES.join(", ") + ").",
+    "  - `shoppingToAdd`: Legg kun inn manglende varer her når brukeren ber om å oppdatere/legge til i handlelisten.",
+    "  - `pantryToAdd`: Legg inn varer her når brukeren sier de har kjøpt/lagt til noe i kjøleskapet (gyldig `category` fra: " + VALID_PANTRY_CATEGORIES.join(", ") + ").",
+    "  - `pantryToDeduct`: Bruk denne når brukeren sier de har laget en rett eller brukt/kastet ingredienser! Oppgi eksakt varenavn fra matkammerlisten (`name`), hvor mye som ble brukt (`amount`), og `removeAll: true` hvis alt ble brukt opp.",
+    "  - `mealPlanUpdates`: Bruk denne hvis brukeren ber deg sette opp middag på en bestemt dag (`dateKey` i format YYYY-MM-DD basert på dagens dato).",
+    "- `suggestedPrompts`: 2–3 korte, smarte oppfølgingsspørsmål/handlinger på norsk som passer naturlig etter svaret ditt (f.eks. 'Lagre dette som oppskrift i kokeboka', 'Legg det jeg mangler på handlelisten', 'Trekk fra ingrediensene fra kjøleskapet')."
+  );
+
+  return parts.join("\n");
+}
+
+workflow(
+  "kokebok-chat",
+  {
+    version: 1,
+    payload: ChatJobPayload,
+    concurrency: 3,
+  },
+  Effect.fn(function* (payload) {
+    yield* title(`Kokebok chat ${payload.jobId.slice(0, 8)}`);
+    yield* tags(["kokebok", "ai-chat"]);
+
+    const brief = buildChatBrief(payload);
+    const tommeLeverandorer = new Set<string>();
+    let parsed: {
+      reply: string;
+      recipesToSave: readonly unknown[];
+      shoppingToAdd: readonly string[];
+      pantryToAdd: readonly unknown[];
+      pantryToDeduct: readonly unknown[];
+      mealPlanUpdates: readonly unknown[];
+      suggestedPrompts: readonly string[];
+    } | null = null;
+    let modelUsed = "";
+    const feil: string[] = [];
+
+    for (const modell of BILDEMODELL_LISTE) {
+      if (tommeLeverandorer.has(modell.instanceId)) continue;
+
+      const res = yield* agent.try(stegnavn("svar-chat", modell), {
+        project: payload.projectPath,
+        brief,
+        model: modell,
+        runtimeMode: "auto",
+        timeout: "4 minutes",
+        returns: ChatAgentResultSchema,
+      });
+
+      if (res.outcome === "done") {
+        parsed = res.value;
+        modelUsed = `${modell.instanceId}/${modell.model}`;
+        break;
+      }
+
+      const grunn = String(res.reason || "ukjent feil");
+      feil.push(`${modell.model}: ${grunn}`);
+      if (erKvotefeil(grunn)) {
+        tommeLeverandorer.add(modell.instanceId);
+      }
+    }
+
+    if (!parsed) {
+      const errorMsg = `Alle AI-modeller feilet: ${feil.join(" | ").slice(0, 400)}`;
+      yield* step(
+        "skriv-feil",
+        { returns: Schema.Void },
+        Effect.sync(() => {
+          fs.mkdirSync(path.dirname(payload.outputFile), { recursive: true });
+          fs.writeFileSync(payload.outputFile, JSON.stringify({ ok: false, error: errorMsg }, null, 2), "utf8");
+        })
+      );
+      return yield* stop(errorMsg);
+    }
+
+    const finalResult = parsed;
+    const used = modelUsed;
+
+    yield* step(
+      "skriv-resultat",
+      { returns: Schema.Void },
+      Effect.sync(() => {
+        fs.mkdirSync(path.dirname(payload.outputFile), { recursive: true });
+        fs.writeFileSync(
+          payload.outputFile,
+          JSON.stringify({ ok: true, modelUsed: used, chatResult: finalResult }, null, 2),
+          "utf8"
+        );
+      })
+    );
+
+    return { ok: true, modelUsed: used };
+  })
+);
