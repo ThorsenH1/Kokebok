@@ -11,6 +11,7 @@ import { RecipeDetailView } from './views/RecipeDetailView';
 import { RecipeEditorView } from './views/RecipeEditorView';
 import { AiScannerView } from './views/AiScannerView';
 import { AiChatView } from './views/AiChatView';
+import { MatpratView } from './views/MatpratView';
 import { BooksView } from './views/BooksView';
 import { BookDetailView } from './views/BookDetailView';
 import { BookEditorView } from './views/BookEditorView';
@@ -79,6 +80,9 @@ function AuthenticatedApp() {
           initialPrompt={route.initialPrompt}
           onNavigate={navigate}
         />
+      )}
+      {route.view === 'matprat' && (
+        <MatpratView initialBookId={route.bookId} onNavigate={navigate} />
       )}
       {route.view === 'books' && <BooksView onNavigate={navigate} />}
       {route.view === 'book-detail' && (

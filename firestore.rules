@@ -119,13 +119,19 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // AI recipe, fridge & chat job queue
+    // AI recipe, fridge, chat & MatPrat job queue
     match /aiJobs/{jobId} {
-      allow create: if hasAiAccess()
+      allow create: if isAuth()
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.status == 'pending'
         && request.resource.data.mode in ['auto_save', 'preview']
-        && (!('jobType' in request.resource.data) || request.resource.data.jobType in ['recipe', 'fridge', 'chat']);
+        && (
+          (request.resource.data.jobType in ['matprat_search', 'matprat_import'])
+          || (
+            hasAiAccess()
+            && (!('jobType' in request.resource.data) || request.resource.data.jobType in ['recipe', 'fridge', 'chat'])
+          )
+        );
       allow read: if isAuth() && resource.data.uid == request.auth.uid;
       allow delete: if isAuth() && resource.data.uid == request.auth.uid;
       // Only local T3 Code bridge (Admin SDK) updates status/result

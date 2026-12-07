@@ -144,16 +144,49 @@ export interface AiAgentStatus {
   version?: string;
 }
 
+export interface CheapModelEntry {
+  id: 'haiku' | 'luna' | 'hydrogen' | 'terra' | 'copilot';
+  enabled: boolean;
+  effort: 'low' | 'medium';
+}
+
+export const CHEAP_MODELS_CATALOG: ReadonlyArray<{
+  id: CheapModelEntry['id'];
+  label: string;
+  provider: string;
+  defaultEffort: 'low' | 'medium';
+  hasEffort: boolean;
+}> = [
+  { id: 'haiku', label: 'Claude Haiku 5.5', provider: 'Claude', defaultEffort: 'medium', hasEffort: true },
+  { id: 'luna', label: 'Codex GPT-6 Luna', provider: 'Codex / OpenAI', defaultEffort: 'medium', hasEffort: true },
+  { id: 'hydrogen', label: 'Gemini 4 Hydrogen', provider: 'Google Antigravity', defaultEffort: 'low', hasEffort: true },
+  { id: 'terra', label: 'Codex GPT-6.1 Terra', provider: 'Codex / OpenAI', defaultEffort: 'low', hasEffort: true },
+  { id: 'copilot', label: 'GitHub Copilot', provider: 'GitHub Copilot', defaultEffort: 'low', hasEffort: false },
+];
+
+export const DEFAULT_CHEAP_MODEL_QUEUE: CheapModelEntry[] = CHEAP_MODELS_CATALOG.map((m) => ({
+  id: m.id,
+  enabled: true,
+  effort: m.defaultEffort,
+}));
+
 export interface AiConfig {
   ownerUid: string;
   ownerEmail: string;
   allowedEmails: string[];
   dailyLimit: number;
+  modelQueue?: CheapModelEntry[];
   updatedAt?: unknown;
 }
 
 export type AiJobStatus = 'pending' | 'processing' | 'completed' | 'failed';
-export type AiJobType = 'recipe' | 'fridge' | 'chat';
+export type AiJobType = 'recipe' | 'fridge' | 'chat' | 'matprat_search' | 'matprat_import';
+
+export interface MatpratSearchResult {
+  url: string;
+  title: string;
+  section: string;
+}
 
 export interface ExecutedChatAction {
   type: 'save_recipe' | 'add_shopping' | 'update_pantry' | 'deduct_pantry' | 'set_meal_plan';
@@ -219,6 +252,9 @@ export interface AiJob {
   recipeId?: string;
   result?: ParsedRecipeResult;
   fridgeResult?: FridgeScanResult;
+  matpratQuery?: string;
+  matpratUrl?: string;
+  matpratResults?: MatpratSearchResult[];
   pantryAddedCount?: number;
   shoppingAddedCount?: number;
   error?: string;
@@ -233,6 +269,7 @@ export type AppRoute =
   | { view: 'recipe-editor'; recipeId?: string; prefill?: Partial<RecipeInput> }
   | { view: 'ai-scanner'; bookId?: string; tab?: 'recipe' | 'fridge' }
   | { view: 'ai-chat'; initialPrompt?: string }
+  | { view: 'matprat'; bookId?: string }
   | { view: 'books' }
   | { view: 'book-detail'; bookId: string }
   | { view: 'book-editor'; bookId?: string }

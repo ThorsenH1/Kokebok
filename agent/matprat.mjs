@@ -53,18 +53,18 @@ export function slugToReadableTitle(url) {
 
 export function mapMatpratCategory(url, rawCategory) {
   const haystack = `${url} ${Array.isArray(rawCategory) ? rawCategory.join(' ') : rawCategory || ''}`.toLowerCase();
-  if (/forrett|tapas|suppe/.test(haystack)) return haystack.includes('suppe') ? 'supe' : 'forrett';
-  if (/suppe|gryte|lapskaus/.test(haystack)) return 'supe';
-  if (/salat/.test(haystack)) return 'salat';
-  if (/dessert|is|pudding|mousse/.test(haystack)) return 'dessert';
-  if (/bakst|kake|bolle|brød|brod|muffins|vaffel|vafler|pai|terte/.test(haystack)) return 'bakst';
-  if (/fisk|laks|torsk|sei|reker|sjømat|sjomat/.test(haystack)) return 'fisk';
-  if (/vegetar|vegan|linse|bønne|bonne/.test(haystack)) return 'vegetar';
-  if (/jul|jule|ribbe|pinnekjøtt|pinnekjott|lussekatt|pepperkake/.test(haystack)) return 'jul';
-  if (/drikke|smoothie|gløgg|glogg/.test(haystack)) return 'drikke';
-  if (/sylt|marmelade/.test(haystack)) return 'sylting';
-  if (/tradisjon/.test(haystack)) return 'tradisjon';
-  if (/biff|kjøtt|kjott|svin|lam|kylling|storfe/.test(haystack)) return 'kjott';
+  if (/\b(suppe|gryte|lapskaus)\b/.test(haystack)) return 'supe';
+  if (/\b(forrett|tapas)\b/.test(haystack)) return 'forrett';
+  if (/\bsalat\b/.test(haystack)) return 'salat';
+  if (/\b(dessert|iskrem|sorbet|pudding|mousse)\b/.test(haystack)) return 'dessert';
+  if (/\b(bakst|kake|bolle|boller|brød|brod|muffins|vaffel|vafler|pai|terte)\b/.test(haystack)) return 'bakst';
+  if (/\b(fisk|laks|torsk|sei|reker|sjømat|sjomat|fiskegrateng|fiskesuppe)\b/.test(haystack)) return 'fisk';
+  if (/\b(vegetar|vegan|linse|linser|bønne|bønner)\b/.test(haystack)) return 'vegetar';
+  if (/\b(jul|julemat|ribbe|pinnekjøtt|pinnekjott|lussekatt|pepperkake)\b/.test(haystack)) return 'jul';
+  if (/\b(drikke|smoothie|gløgg|glogg)\b/.test(haystack)) return 'drikke';
+  if (/\b(sylt|syltetøy|marmelade)\b/.test(haystack)) return 'sylting';
+  if (/\btradisjon\b/.test(haystack)) return 'tradisjon';
+  if (/\b(biff|kjøtt|kjott|svin|lam|kylling|storfe|kjøttkaker|kjottkaker)\b/.test(haystack)) return 'kjott';
   return 'hovedrett';
 }
 
@@ -101,9 +101,13 @@ export function searchMatpratCatalog(urls, query, limit = 15) {
 
   const scored = [];
   for (const url of urls) {
-    const slugPart = url.split('/').filter(Boolean).slice(1).join(' ');
+    const pathParts = String(url)
+      .replace(/^https?:\/\/[^/]+/i, '')
+      .split('/')
+      .filter(Boolean);
+    const slugPart = pathParts.slice(1).join(' ');
     const normSlug = normalizeNorwegianSearch(slugPart);
-    const titleSlug = normalizeNorwegianSearch(url.split('/').filter(Boolean).pop() || '');
+    const titleSlug = normalizeNorwegianSearch(pathParts[pathParts.length - 1] || '');
 
     let score = 0;
     let matchedTerms = 0;
@@ -123,11 +127,11 @@ export function searchMatpratCatalog(urls, query, limit = 15) {
     }
 
     if (matchedTerms === terms.length && score > 0) {
-      const section = url.split('/').filter(Boolean)[1] || '';
+      const section = pathParts.length >= 3 ? pathParts[1] : 'oppskrifter';
       scored.push({
         url,
         title: slugToReadableTitle(url),
-        section: section && section !== url.split('/').filter(Boolean).pop() ? section : 'oppskrifter',
+        section,
         score,
       });
     }

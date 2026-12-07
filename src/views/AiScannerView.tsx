@@ -73,6 +73,11 @@ export function AiScannerView({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
 
+  const scannerJobs = useMemo(
+    () => aiJobs.filter((j) => !j.jobType || j.jobType === 'recipe' || j.jobType === 'fridge'),
+    [aiJobs]
+  );
+
   const filteredRecipes = useMemo(() => {
     const q = recipeSearch.trim().toLowerCase();
     return recipes
@@ -592,7 +597,7 @@ export function AiScannerView({
           <span className="field-hint">Oppdateres automatisk i sanntid</span>
         </div>
 
-        {aiJobs.length === 0 ? (
+        {scannerJobs.length === 0 ? (
           <div className="card card-pad">
             <p className="field-hint" style={{ margin: 0 }}>
               Ingen skanninger ennå. Last opp et bilde av en oppskrift eller kjøleskapet ditt over.
@@ -600,7 +605,7 @@ export function AiScannerView({
           </div>
         ) : (
           <div className="stack-sm">
-            {aiJobs.map((job) => {
+            {scannerJobs.map((job) => {
               const isFridge = job.jobType === 'fridge';
               return (
                 <div key={job.id} className="card card-pad stack-sm">

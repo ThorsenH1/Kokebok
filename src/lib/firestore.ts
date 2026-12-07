@@ -397,10 +397,54 @@ export async function saveAiConfig(config: AiConfig): Promise<void> {
         new Set(config.allowedEmails.map((e) => e.trim().toLowerCase()).filter(Boolean))
       ),
       dailyLimit: Math.max(1, Math.min(200, Math.round(config.dailyLimit || 15))),
+      ...(config.modelQueue ? { modelQueue: config.modelQueue } : {}),
       updatedAt: serverTimestamp(),
     },
     { merge: true }
   );
+}
+
+export async function createMatpratSearchJob(input: {
+  uid: string;
+  userEmail: string;
+  query: string;
+}): Promise<string> {
+  const ref = await addDoc(collection(db, 'aiJobs'), {
+    uid: input.uid,
+    userEmail: input.userEmail.toLowerCase(),
+    jobType: 'matprat_search',
+    status: 'pending',
+    mode: 'preview',
+    bookId: null,
+    images: [],
+    matpratQuery: input.query.trim(),
+    progress: 'Søker på MatPrat.no...',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  return ref.id;
+}
+
+export async function createMatpratImportJob(input: {
+  uid: string;
+  userEmail: string;
+  url: string;
+  bookId: string | null;
+}): Promise<string> {
+  const ref = await addDoc(collection(db, 'aiJobs'), {
+    uid: input.uid,
+    userEmail: input.userEmail.toLowerCase(),
+    jobType: 'matprat_import',
+    status: 'pending',
+    mode: 'auto_save',
+    bookId: input.bookId || null,
+    images: [],
+    matpratUrl: input.url.trim(),
+    progress: 'Henter oppskrift fra MatPrat.no...',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  return ref.id;
 }
 
 export async function createAiScanJob(input: {

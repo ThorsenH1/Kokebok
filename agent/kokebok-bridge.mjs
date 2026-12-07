@@ -11,6 +11,12 @@ import {
   normalizeFridgeScanResult,
   normalizeParsedRecipe,
 } from './recipe-schema.mjs';
+import { resolveSafeModelQueue, validateAiJobSafety } from './guardrails.mjs';
+import {
+  fetchMatpratRecipe,
+  getMatpratSitemapUrls,
+  searchMatpratCatalog,
+} from './matprat.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -23,28 +29,25 @@ const T3_HOME = process.env.T3CODE_HOME || path.join(process.env.USERPROFILE || 
 const TMP_ROOT = path.join(__dirname, '.tmp');
 const HEARTBEAT_MS = 45_000;
 const WORKFLOW_TIMEOUT_MS = 8 * 60 * 1000;
+const GUEST_COOLDOWN_MS = 8_000;
 
 function findT3Binaries() {
   const binMjs = path.join(T3_REPO_DIR, 'apps', 'server', 'dist', 'bin.mjs');
   if (!fs.existsSync(binMjs)) {
     throw new Error(`Fant ikke T3 Code server binærfil: ${binMjs}`);
   }
-
   const pnpmDir = path.join(T3_REPO_DIR, 'node_modules', '.pnpm');
   if (!fs.existsSync(pnpmDir)) {
     throw new Error(`Fant ikke ${pnpmDir}`);
   }
-
   const electronDir = fs.readdirSync(pnpmDir).find((entry) => entry.startsWith('electron@'));
   if (!electronDir) {
     throw new Error(`Fant ikke electron@* under ${pnpmDir}`);
   }
-
   const electronExe = path.join(pnpmDir, electronDir, 'node_modules', 'electron', 'dist', 'electron.exe');
   if (!fs.existsSync(electronExe)) {
     throw new Error(`Fant ikke electron.exe: ${electronExe}`);
   }
-
   return { electronExe, binMjs };
 }
 
@@ -99,7 +102,7 @@ async function waitForOutputFile(outputFile, timeoutMs) {
         return JSON.parse(content);
       }
     }
-    await new Promise((r) => setTimeout(r, 1500));
+    await new Promise((r) => setTimeout(r, 1200));
   }
   throw new Error('Tidsavbrudd mens vi ventet på svar fra T3 Code-workflow');
 }
@@ -127,8 +130,8 @@ async function main() {
       await statusRef.set(
         {
           online,
-          agentName: 'T3 Code Lokal Agent (Rimelige bildemodeller)',
-          version: '6.1.0',
+          agentName: 'T3 Code Lokal Agent (Kun billigmodeller + MatPrat)',
+          version: '6.2.0',
           lastSeen: admin.firestore.FieldValue.serverTimestamp(),
           ...extra,
         },
@@ -152,14 +155,32 @@ async function main() {
   process.on('SIGTERM', shutdown);
 
   const activeJobs = new Set();
+  const activeUsers = new Set();
+  const lastGuestRunAt = new Map();
 
-  async function checkDailyQuota(uid, userEmail) {
+  async function getAiConfigAndQuota(uid, userEmail) {
     const cfgSnap = await configRef.get();
-    if (!cfgSnap.exists) return { allowed: true };
-    const cfg = cfgSnap.data() || {};
+    const cfg = cfgSnap.exists ? cfgSnap.data() || {} : {};
     const emailLower = String(userEmail || '').toLowerCase();
-    if (cfg.ownerUid === uid || (cfg.ownerEmail && cfg.ownerEmail === emailLower)) {
-      return { allowed: true };
+    const isOwner = cfg.ownerUid === uid || (cfg.ownerEmail && cfg.ownerEmail === emailLower);
+    const modelOrder = resolveSafeModelQueue(cfg.modelQueue).map((m) => ({
+      id: m.id,
+      effort: m.effort,
+    }));
+
+    if (isOwner) {
+      return { allowed: true, isOwner: true, modelOrder };
+    }
+
+    // Cooldown for non-owner users to prevent flooding
+    const prevRun = lastGuestRunAt.get(uid) || 0;
+    if (Date.now() - prevRun < GUEST_COOLDOWN_MS) {
+      return {
+        allowed: false,
+        isOwner: false,
+        modelOrder,
+        reason: 'Vent noen sekunder før du sender en ny AI-forespørsel.',
+      };
     }
 
     const dailyLimit = Number(cfg.dailyLimit) > 0 ? Number(cfg.dailyLimit) : 15;
@@ -167,19 +188,24 @@ async function main() {
     startOfDay.setHours(0, 0, 0, 0);
 
     const snap = await db.collection('aiJobs').where('uid', '==', uid).get();
-    const todayCount = snap.docs.filter((d) => {
+    const todayAiCount = snap.docs.filter((d) => {
       const data = d.data();
+      const t = data.jobType || 'recipe';
+      if (t === 'matprat_search' || t === 'matprat_import') return false;
       const created = data.createdAt?.toMillis?.() || 0;
       return created >= startOfDay.getTime() && data.status !== 'failed';
     }).length;
 
-    if (todayCount > dailyLimit) {
+    if (todayAiCount > dailyLimit) {
       return {
         allowed: false,
-        reason: `Daglig skannegrense (${dailyLimit} per dag) er nådd. Prøv igjen i morgen.`,
+        isOwner: false,
+        modelOrder,
+        reason: `Daglig AI-grense (${dailyLimit} per dag) er nådd. Prøv igjen i morgen.`,
       };
     }
-    return { allowed: true };
+
+    return { allowed: true, isOwner: false, modelOrder };
   }
 
   async function upsertPantryItems(uid, detectedItems) {
@@ -224,10 +250,7 @@ async function main() {
 
     if (addedCount > 0) {
       await listRef.set(
-        {
-          data: items,
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-        },
+        { data: items, updatedAt: admin.firestore.FieldValue.serverTimestamp() },
         { merge: true }
       );
     }
@@ -250,9 +273,7 @@ async function main() {
     }
 
     const batch = db.batch();
-    for (const item of toDelete) {
-      batch.delete(pantryCol.doc(item.id));
-    }
+    for (const item of toDelete) batch.delete(pantryCol.doc(item.id));
     for (const item of toUpdate) {
       batch.set(
         pantryCol.doc(item.id),
@@ -287,6 +308,7 @@ async function main() {
 
     const jobRef = docSnap.ref;
     const jobDir = path.join(TMP_ROOT, jobId);
+    let lockedUid = null;
 
     try {
       const claimed = await db.runTransaction(async (tx) => {
@@ -294,34 +316,115 @@ async function main() {
         if (!fresh.exists || fresh.data()?.status !== 'pending') return null;
         tx.update(jobRef, {
           status: 'processing',
-          progress: 'Forbereder bilder for T3 Code...',
+          progress: 'Behandler forespørsel...',
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         });
         return fresh.data();
       });
 
       if (!claimed) return;
-      const jobType =
-        claimed.jobType === 'fridge'
-          ? 'fridge'
-          : claimed.jobType === 'chat'
-            ? 'chat'
-            : 'recipe';
+      const jobType = String(claimed.jobType || 'recipe');
       console.log(`[Kokebok Agent] Starter ${jobType}-jobb ${jobId} fra ${claimed.userEmail}`);
 
-      const quota = await checkDailyQuota(claimed.uid, claimed.userEmail);
-      if (!quota.allowed) {
+      // ===== ZERO-AI-TOKEN MATPRAT SEARCH & IMPORT =====
+      if (jobType === 'matprat_search') {
+        const queryText = String(claimed.matpratQuery || '').trim();
+        const urls = await getMatpratSitemapUrls();
+        const results = searchMatpratCatalog(urls, queryText, 18);
+        await jobRef.update({
+          status: 'completed',
+          progress: `Fant ${results.length} oppskrifter på MatPrat.no`,
+          matpratResults: results,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+        console.log(`[Kokebok Agent] MatPrat-søk "${queryText}" -> ${results.length} treff (0 AI-tokens)`);
+        return;
+      }
+
+      if (jobType === 'matprat_import') {
+        const parsed = await fetchMatpratRecipe(claimed.matpratUrl);
+        const recipeRef = await db
+          .collection('users')
+          .doc(claimed.uid)
+          .collection('recipes')
+          .add({
+            ...parsed,
+            bookId: claimed.bookId || null,
+            aiGenerated: false,
+            createdAt: admin.firestore.FieldValue.serverTimestamp(),
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+
+        await jobRef.update({
+          status: 'completed',
+          progress: `Importerte «${parsed.name}» fra MatPrat.no`,
+          result: parsed,
+          recipeId: recipeRef.id,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+        console.log(`[Kokebok Agent] MatPrat-import -> "${parsed.name}" (0 AI-tokens)`);
+        return;
+      }
+
+      // ===== AI JOBS (STRICT GUARDRAILS + CHEAP MODELS ONLY) =====
+      if (activeUsers.has(claimed.uid)) {
         await jobRef.update({
           status: 'failed',
-          error: quota.reason,
+          error: 'Du har allerede en aktiv AI-forespørsel. Vent til den er ferdig.',
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         });
         return;
       }
+      activeUsers.add(claimed.uid);
+      lockedUid = claimed.uid;
+
+      const textToCheck = [
+        claimed.chatPrompt || '',
+        claimed.rawText || '',
+        claimed.hint || '',
+        claimed.desiredMealsText || '',
+      ].join('\n');
+      const images = Array.isArray(claimed.images) ? claimed.images : [];
+
+      const safety = validateAiJobSafety({
+        jobType,
+        text: textToCheck,
+        imagesCount: images.length,
+      });
+      if (!safety.ok) {
+        if (jobType === 'chat') {
+          await db.collection('users').doc(claimed.uid).collection('aiChat').add({
+            role: 'assistant',
+            text: safety.reason,
+            executedActions: [],
+            suggestedPrompts: [],
+            createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+        }
+        await jobRef.update({
+          status: 'failed',
+          error: safety.reason,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+        console.warn(`[Kokebok Agent] Blokkert av sikkerhetsregler (${jobId}): ${safety.reason}`);
+        return;
+      }
+
+      const access = await getAiConfigAndQuota(claimed.uid, claimed.userEmail);
+      if (!access.allowed) {
+        await jobRef.update({
+          status: 'failed',
+          error: access.reason,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+        return;
+      }
+      if (!access.isOwner) {
+        lastGuestRunAt.set(claimed.uid, Date.now());
+      }
 
       fs.mkdirSync(jobDir, { recursive: true });
       const imagePaths = [];
-      const images = Array.isArray(claimed.images) ? claimed.images : [];
       for (let i = 0; i < images.length; i++) {
         const { ext, buffer } = decodeImageDataUrl(images[i]);
         const filePath = path.join(jobDir, `page-${i + 1}.${ext}`);
@@ -355,23 +458,18 @@ async function main() {
           recipes: Array.isArray(ctx.recipes) ? ctx.recipes : [],
           shoppingList: Array.isArray(ctx.shoppingList) ? ctx.shoppingList : [],
           mealPlanSummary,
+          modelOrder: access.modelOrder,
           outputFile,
         };
 
         await runT3Cli(binaries, [
-          'workflow',
-          'start',
-          'kokebok-chat',
-          '--input',
-          JSON.stringify(workflowInput),
-          '--key',
-          `kokebok-chat-${jobId}`,
+          'workflow', 'start', 'kokebok-chat',
+          '--input', JSON.stringify(workflowInput),
+          '--key', `kokebok-chat-${jobId}`,
         ]);
 
         const output = await waitForOutputFile(outputFile, WORKFLOW_TIMEOUT_MS);
-        if (!output.ok) {
-          throw new Error(output.error || 'Kjøkken-AI kunne ikke svare');
-        }
+        if (!output.ok) throw new Error(output.error || 'Kjøkken-AI kunne ikke svare');
 
         const chatResult = normalizeChatAgentResult(output.chatResult);
         const executedActions = [];
@@ -385,38 +483,25 @@ async function main() {
             createdAt: admin.firestore.FieldValue.serverTimestamp(),
             updatedAt: admin.firestore.FieldValue.serverTimestamp(),
           });
-          executedActions.push({
-            type: 'save_recipe',
-            label: `Lagret «${r.name}»`,
-            recipeId: rRef.id,
-          });
+          executedActions.push({ type: 'save_recipe', label: `Lagret «${r.name}»`, recipeId: rRef.id });
         }
 
         if (chatResult.shoppingToAdd.length > 0) {
           const added = await appendToShoppingList(claimed.uid, chatResult.shoppingToAdd);
           if (added > 0) {
-            executedActions.push({
-              type: 'add_shopping',
-              label: `La til ${added} varer på handlelisten`,
-            });
+            executedActions.push({ type: 'add_shopping', label: `La til ${added} varer på handlelisten` });
           }
         }
 
         if (chatResult.pantryToAdd.length > 0) {
           const count = await upsertPantryItems(claimed.uid, chatResult.pantryToAdd);
           if (count > 0) {
-            executedActions.push({
-              type: 'update_pantry',
-              label: `La til ${count} varer i matkammeret`,
-            });
+            executedActions.push({ type: 'update_pantry', label: `La til ${count} varer i matkammeret` });
           }
         }
 
         if (chatResult.pantryToDeduct.length > 0) {
-          const { removed, updated } = await applyPantryDeductions(
-            claimed.uid,
-            chatResult.pantryToDeduct
-          );
+          const { removed, updated } = await applyPantryDeductions(claimed.uid, chatResult.pantryToDeduct);
           if (removed + updated > 0) {
             executedActions.push({
               type: 'deduct_pantry',
@@ -452,9 +537,7 @@ async function main() {
         });
 
         await publishStatus(true, { activeModel: output.modelUsed || 'T3 Code' });
-        console.log(
-          `[Kokebok Agent] Fullførte chat-jobb ${jobId} (${executedActions.length} handlinger, ${output.modelUsed})`
-        );
+        console.log(`[Kokebok Agent] Chat fullført (${output.modelUsed}, ${executedActions.length} handlinger)`);
         return;
       }
 
@@ -471,23 +554,18 @@ async function main() {
           desiredMealsText: claimed.desiredMealsText || '',
           desiredRecipes: Array.isArray(claimed.desiredRecipes) ? claimed.desiredRecipes : [],
           existingPantry: Array.isArray(claimed.existingPantry) ? claimed.existingPantry : [],
+          modelOrder: access.modelOrder,
           outputFile,
         };
 
         await runT3Cli(binaries, [
-          'workflow',
-          'start',
-          'kokebok-kjoleskap',
-          '--input',
-          JSON.stringify(workflowInput),
-          '--key',
-          `kokebok-fridge-${jobId}`,
+          'workflow', 'start', 'kokebok-kjoleskap',
+          '--input', JSON.stringify(workflowInput),
+          '--key', `kokebok-fridge-${jobId}`,
         ]);
 
         const output = await waitForOutputFile(outputFile, WORKFLOW_TIMEOUT_MS);
-        if (!output.ok) {
-          throw new Error(output.error || 'T3 Code kunne ikke analysere kjøleskapet');
-        }
+        if (!output.ok) throw new Error(output.error || 'T3 Code kunne ikke analysere kjøleskapet');
 
         const fridgeResult = normalizeFridgeScanResult(output.fridgeResult);
         let pantryAddedCount = 0;
@@ -497,10 +575,7 @@ async function main() {
           pantryAddedCount = await upsertPantryItems(claimed.uid, fridgeResult.detectedItems);
         }
         if (claimed.addMissingToShoppingList !== false) {
-          shoppingAddedCount = await appendToShoppingList(
-            claimed.uid,
-            fridgeResult.missingShoppingItems
-          );
+          shoppingAddedCount = await appendToShoppingList(claimed.uid, fridgeResult.missingShoppingItems);
         }
 
         await jobRef.update({
@@ -514,9 +589,7 @@ async function main() {
         });
 
         await publishStatus(true, { activeModel: output.modelUsed || 'T3 Code' });
-        console.log(
-          `[Kokebok Agent] Fullførte kjøleskap-jobb ${jobId}: ${pantryAddedCount} i matkammer, ${shoppingAddedCount} på handleliste (${output.modelUsed})`
-        );
+        console.log(`[Kokebok Agent] Kjøleskap fullført (${output.modelUsed})`);
         return;
       }
 
@@ -527,6 +600,7 @@ async function main() {
         imagePaths,
         rawText: claimed.rawText || '',
         hint: claimed.hint || '',
+        modelOrder: access.modelOrder,
         outputFile,
       };
 
@@ -536,36 +610,26 @@ async function main() {
       });
 
       await runT3Cli(binaries, [
-        'workflow',
-        'start',
-        'kokebok-oppskrift',
-        '--input',
-        JSON.stringify(workflowInput),
-        '--key',
-        `kokebok-${jobId}`,
+        'workflow', 'start', 'kokebok-oppskrift',
+        '--input', JSON.stringify(workflowInput),
+        '--key', `kokebok-${jobId}`,
       ]);
 
       const output = await waitForOutputFile(outputFile, WORKFLOW_TIMEOUT_MS);
-      if (!output.ok) {
-        throw new Error(output.error || 'T3 Code kunne ikke tolke oppskriften');
-      }
+      if (!output.ok) throw new Error(output.error || 'T3 Code kunne ikke tolke oppskriften');
 
       const recipe = normalizeParsedRecipe(output.recipe);
       let savedRecipeId = null;
 
       if (claimed.mode === 'auto_save') {
-        const recipeRef = await db
-          .collection('users')
-          .doc(claimed.uid)
-          .collection('recipes')
-          .add({
-            ...recipe,
-            bookId: claimed.bookId || null,
-            images,
-            aiGenerated: true,
-            createdAt: admin.firestore.FieldValue.serverTimestamp(),
-            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-          });
+        const recipeRef = await db.collection('users').doc(claimed.uid).collection('recipes').add({
+          ...recipe,
+          bookId: claimed.bookId || null,
+          images,
+          aiGenerated: true,
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
         savedRecipeId = recipeRef.id;
       }
 
@@ -579,23 +643,24 @@ async function main() {
       });
 
       await publishStatus(true, { activeModel: output.modelUsed || 'T3 Code' });
-      console.log(`[Kokebok Agent] Fullførte oppskrift-jobb ${jobId} -> "${recipe.name}" (${output.modelUsed})`);
+      console.log(`[Kokebok Agent] Oppskrift fullført -> "${recipe.name}" (${output.modelUsed})`);
     } catch (err) {
       console.error(`[Kokebok Agent] Jobb ${jobId} feilet:`, err.message);
       await jobRef
         .update({
           status: 'failed',
-          error: err.message || 'Ukjent feil under tolkning',
+          error: err.message || 'Ukjent feil under behandling',
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         })
         .catch(() => {});
     } finally {
       activeJobs.delete(jobId);
+      if (lockedUid) activeUsers.delete(lockedUid);
       fs.rmSync(jobDir, { recursive: true, force: true });
     }
   }
 
-  console.log('[Kokebok Agent] Lytter i sanntid på Firestore aiJobs (oppskrift + kjøleskap)...');
+  console.log('[Kokebok Agent] Lytter i sanntid på Firestore aiJobs (oppskrift, kjøleskap, chat, MatPrat)...');
   db.collection('aiJobs')
     .where('status', '==', 'pending')
     .onSnapshot(

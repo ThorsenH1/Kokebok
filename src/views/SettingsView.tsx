@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Download, LogOut, Plus, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { ArrowDown, ArrowUp, Download, Lock, LogOut, Plus, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useData } from '../contexts/DataContext';
 import { createFullBackup, downloadTextFile, parseFullBackup } from '../lib/backup';
@@ -11,7 +11,12 @@ import {
   savePantryItem,
   saveRecipe,
 } from '../lib/firestore';
-import type { PantryCategory } from '../types';
+import {
+  CHEAP_MODELS_CATALOG,
+  DEFAULT_CHEAP_MODEL_QUEUE,
+  type CheapModelEntry,
+  type PantryCategory,
+} from '../types';
 
 export function SettingsView() {
   const { user, logout } = useAuth();
@@ -84,6 +89,47 @@ export function SettingsView() {
     const parsed = parseInt(dailyLimitInput, 10) || 15;
     await saveAiConfig({ ...aiConfig, dailyLimit: parsed });
     notify('Daglig grense oppdatert', 'success');
+  };
+
+  const currentModelQueue: CheapModelEntry[] = (() => {
+    const saved = aiConfig?.modelQueue;
+    if (!Array.isArray(saved) || saved.length === 0) return DEFAULT_CHEAP_MODEL_QUEUE;
+    const map = new Map(saved.map((m) => [m.id, m]));
+    const ordered = saved.filter((m) => CHEAP_MODELS_CATALOG.some((c) => c.id === m.id));
+    for (const def of DEFAULT_CHEAP_MODEL_QUEUE) {
+      if (!map.has(def.id)) ordered.push(def);
+    }
+    return ordered;
+  })();
+
+  const persistModelQueue = async (nextQueue: CheapModelEntry[]) => {
+    if (!aiConfig) return;
+    if (!nextQueue.some((m) => m.enabled)) {
+      notify('Minst én billigmodell må være aktivert', 'warning');
+      return;
+    }
+    await saveAiConfig({ ...aiConfig, modelQueue: nextQueue });
+    notify('Modellrekkefølge lagret for T3 Code', 'success');
+  };
+
+  const moveModel = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= currentModelQueue.length) return;
+    const copy = [...currentModelQueue];
+    [copy[index], copy[target]] = [copy[target], copy[index]];
+    persistModelQueue(copy);
+  };
+
+  const toggleModelEnabled = (id: CheapModelEntry['id']) => {
+    const next = currentModelQueue.map((m) =>
+      m.id === id ? { ...m, enabled: !m.enabled } : m
+    );
+    persistModelQueue(next);
+  };
+
+  const updateModelEffort = (id: CheapModelEntry['id'], effort: 'low' | 'medium') => {
+    const next = currentModelQueue.map((m) => (m.id === id ? { ...m, effort } : m));
+    persistModelQueue(next);
   };
 
   const handleExportAll = () => {
@@ -324,6 +370,97 @@ export function SettingsView() {
                 <button type="button" className="btn btn-secondary btn-sm" onClick={handleSaveDailyLimit}>
                   Lagre
                 </button>
+              </div>
+            </div>
+
+            {/* Cheap-only Model Queue Control */}
+            <div style={{ borderTop: '1px solid var(--border)', paddingTop: '1rem' }} className="stack-sm">
+              <div className="row-between">
+                <div>
+                  <strong>Modellrekkefølge & kvote-rotasjon (kun rimelige modeller)</strong>
+                  <div className="field-hint">
+                    T3 Code bruker første aktive modell med ledig kvote, og hopper automatisk til neste leverandør ved kvote-/rate-grense.
+                  </div>
+                </div>
+              </div>
+
+              <div className="card">
+                {currentModelQueue.map((entry, idx) => {
+                  const meta = CHEAP_MODELS_CATALOG.find((c) => c.id === entry.id);
+                  if (!meta) return null;
+                  return (
+                    <div key={entry.id} className="shopping-row">
+                      <input
+                        type="checkbox"
+                        checked={entry.enabled}
+                        onChange={() => toggleModelEnabled(entry.id)}
+                        aria-label={`Aktiver ${meta.label}`}
+                      />
+                      <div style={{ flex: 1, opacity: entry.enabled ? 1 : 0.55 }}>
+                        <div style={{ fontWeight: 600 }}>
+                          {idx + 1}. {meta.label}
+                        </div>
+                        <div className="field-hint">{meta.provider}</div>
+                      </div>
+
+                      {meta.hasEffort && (
+                        <select
+                          className="select"
+                          style={{ width: 112, padding: '0.35rem 0.55rem', fontSize: '0.84rem' }}
+                          value={entry.effort}
+                          onChange={(e) =>
+                            updateModelEffort(entry.id, e.target.value as 'low' | 'medium')
+                          }
+                          disabled={!entry.enabled}
+                          aria-label={`Innsats for ${meta.label}`}
+                        >
+                          <option value="low">Lav</option>
+                          <option value="medium">Medium</option>
+                        </select>
+                      )}
+
+                      <div className="row" style={{ gap: '0.25rem' }}>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          style={{ width: 32, height: 32 }}
+                          disabled={idx === 0}
+                          onClick={() => moveModel(idx, -1)}
+                          title="Flytt opp"
+                        >
+                          <ArrowUp size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          style={{ width: 32, height: 32 }}
+                          disabled={idx === currentModelQueue.length - 1}
+                          onClick={() => moveModel(idx, 1)}
+                          title="Flytt ned"
+                        >
+                          <ArrowDown size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div
+                className="row"
+                style={{
+                  padding: '0.7rem 0.9rem',
+                  borderRadius: 'var(--radius-sm)',
+                  background: 'var(--bg-subtle)',
+                  fontSize: '0.82rem',
+                  color: 'var(--ink-secondary)',
+                  alignItems: 'flex-start',
+                }}
+              >
+                <Lock size={15} style={{ color: 'var(--accent)', flexShrink: 0, marginTop: 2 }} />
+                <span>
+                  <strong>Sikkerhets- og misbruksvern er låst på:</strong> Dyre modeller (Opus, Sonnet, Astra, Sol, Neon, Carbon) og høy resonnering er blokkert i kode. Alle forespørsler sjekkes mot prompt-injeksjon, koding/systemkommandoer og lengdegrense før T3 Code kalles — AI-en svarer kun på mat, oppskrifter, kjøleskap og handleliste.
+                </span>
               </div>
             </div>
           </div>

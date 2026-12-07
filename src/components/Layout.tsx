@@ -3,6 +3,7 @@ import {
   BookOpen,
   CalendarDays,
   Clock,
+  Globe,
   Home,
   MessageSquare,
   Package,
@@ -81,6 +82,14 @@ export function Layout({ route, onNavigate, children }: LayoutProps) {
             onClick={() => onNavigate({ view: 'ai-chat' })}
           >
             <MessageSquare size={18} /> Kjøkken-AI Chat
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${isActive(['matprat']) ? 'active' : ''}`}
+            onClick={() => onNavigate({ view: 'matprat' })}
+          >
+            <Globe size={18} /> Hent fra MatPrat
           </button>
 
           <button

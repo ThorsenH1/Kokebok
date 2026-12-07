@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Plus, ScanLine, Search, Star } from 'lucide-react';
+import { Globe, Plus, ScanLine, Search, Star } from 'lucide-react';
 import { useData } from '../contexts/DataContext';
 import { timestampToMs } from '../lib/dates';
 import { RecipeCard } from './DashboardView';
@@ -56,6 +56,9 @@ export function RecipesView({
           </p>
         </div>
         <div className="header-actions">
+          <button type="button" className="btn btn-secondary" onClick={() => onNavigate({ view: 'matprat' })}>
+            <Globe size={16} /> MatPrat.no
+          </button>
           <button type="button" className="btn btn-secondary" onClick={() => onNavigate({ view: 'ai-scanner' })}>
             <ScanLine size={16} /> Skann med AI
           </button>
