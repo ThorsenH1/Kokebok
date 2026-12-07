@@ -57,7 +57,7 @@ export function Layout({
           <span className="sidebar-brand-icon">
             <BookOpen size={18} />
           </span>
-          {!chatOpen && <span className="sidebar-brand-title">Familiens Kokebok</span>}
+          <span className="sidebar-brand-title">Familiens Kokebok</span>
         </button>
 
         <nav className="sidebar-nav">
@@ -89,12 +89,10 @@ export function Layout({
           >
             <ScanLine size={18} />
             <span>AI-skanner</span>
-            {!chatOpen && (
-              <span
-                className={`status-dot ${aiAgentOnline ? 'online' : 'offline'}`}
-                style={{ marginLeft: 'auto' }}
-              />
-            )}
+            <span
+              className={`status-dot sidebar-hide-compact ${aiAgentOnline ? 'online' : 'offline'}`}
+              style={{ marginLeft: 'auto' }}
+            />
           </button>
 
           <button
@@ -175,8 +173,8 @@ export function Layout({
           <button type="button" className="nav-item" onClick={timer.openModal} title="Koketimer">
             <Clock size={18} />
             <span>Timer</span>
-            {timer.secondsLeft > 0 && !chatOpen && (
-              <span className="nav-badge tabular" style={{ background: 'var(--accent)' }}>
+            {timer.secondsLeft > 0 && (
+              <span className="nav-badge tabular sidebar-hide-compact" style={{ background: 'var(--accent)' }}>
                 {timer.formattedTime}
               </span>
             )}
@@ -193,16 +191,6 @@ export function Layout({
           </button>
         </div>
       </aside>
-
-      {/* Docked Left Kjøkken-AI Panel (integrated in flex flow — zero overlap!) OR Floating Circle */}
-      <AiChatDock
-        open={chatOpen}
-        prefillPrompt={chatPrefill}
-        onConsumePrefill={onConsumeChatPrefill}
-        onClose={() => onToggleChat(false)}
-        onOpen={() => onToggleChat(true)}
-        onNavigate={onNavigate}
-      />
 
       {/* Main Content */}
       <div className="main-area">
@@ -281,6 +269,16 @@ export function Layout({
 
         <main className="page-container">{children}</main>
       </div>
+
+      {/* Docked Right Kjøkken-AI Panel (integrated in flex flow — zero overlap!) OR Floating Circle */}
+      <AiChatDock
+        open={chatOpen}
+        prefillPrompt={chatPrefill}
+        onConsumePrefill={onConsumeChatPrefill}
+        onClose={() => onToggleChat(false)}
+        onOpen={() => onToggleChat(true)}
+        onNavigate={onNavigate}
+      />
 
       {/* Mobile Bottom Navigation */}
       <nav className="bottom-nav" aria-label="Mobilnavigasjon">

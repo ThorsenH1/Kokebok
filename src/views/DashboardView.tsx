@@ -283,7 +283,7 @@ export function DashboardView({ onNavigate, onOpenChat }: DashboardViewProps) {
             <BookOpen size={34} style={{ color: 'var(--accent)' }} />
             <h3>Ingen oppskrifter ennå</h3>
             <p>
-              Skann et oppskriftsbilde, hent en klassiker fra MatPrat.no, eller be Kjøkken-AI på venstre side legge inn en oppskrift for deg.
+              Skann et oppskriftsbilde, hent en klassiker fra MatPrat.no, eller be Kjøkken-AI på høyre side legge inn en oppskrift for deg.
             </p>
             <div className="row" style={{ justifyContent: 'center' }}>
               <button type="button" className="btn btn-primary" onClick={() => onNavigate({ view: 'ai-scanner' })}>

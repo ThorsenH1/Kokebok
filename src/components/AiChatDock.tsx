@@ -8,7 +8,7 @@ import {
   Loader2,
   MessageSquare,
   Package,
-  PanelLeftClose,
+  PanelRightClose,
   Send,
   ShieldAlert,
   ShoppingCart,
@@ -176,7 +176,7 @@ export function AiChatDock({
         className={`ai-launcher-circle ${aiAgentOnline ? 'online' : ''}`}
         onClick={onOpen}
         aria-label="Åpne Kjøkken-AI Chat"
-        title="Åpne Kjøkken-AI på venstre side"
+        title="Åpne Kjøkken-AI på høyre side"
       >
         <Sparkles size={23} />
         <span className={`launcher-dot ${aiAgentOnline ? 'online' : 'offline'}`} />
@@ -230,7 +230,7 @@ export function AiChatDock({
               title="Minimer til sirkel"
               aria-label="Lukk Kjøkken-AI"
             >
-              <PanelLeftClose size={16} />
+              <PanelRightClose size={16} />
             </button>
           </div>
         </header>

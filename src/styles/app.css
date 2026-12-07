@@ -1431,7 +1431,7 @@ img {
 /* ===== Floating Timer Pill & Toasts ===== */
 .floating-timer {
   position: fixed;
-  right: 1rem;
+  left: 1rem;
   bottom: calc(var(--bottom-nav-height) + 0.85rem);
   z-index: 45;
   display: inline-flex;
@@ -1448,8 +1448,15 @@ img {
 
 @media (min-width: 860px) {
   .floating-timer {
+    left: auto;
     bottom: 1.5rem;
-    right: 1.5rem;
+    right: 5.5rem;
+  }
+}
+
+@media (min-width: 1024px) {
+  .app-shell.chat-docked .floating-timer {
+    right: calc(355px + 1.5rem);
   }
 }
 
@@ -1462,6 +1469,12 @@ img {
   flex-direction: column;
   gap: 0.5rem;
   max-width: 360px;
+}
+
+@media (min-width: 1024px) {
+  .app-shell.chat-docked .toast-stack {
+    right: calc(355px + 1rem);
+  }
 }
 
 .toast {
@@ -1600,8 +1613,8 @@ img {
   padding: 0.75rem;
 }
 
-/* ===== Docked Left AI Chat + Compact Rail (Zero Overlap) ===== */
-@media (min-width: 1024px) {
+/* ===== Docked Right AI Chat + Adaptive Compact Rail (Zero Overlap) ===== */
+@media (min-width: 1024px) and (max-width: 1399px) {
   .sidebar.compact {
     width: 78px;
     padding: 1rem 0.5rem;
@@ -1611,6 +1624,11 @@ img {
   .sidebar.compact .sidebar-brand {
     justify-content: center;
     padding: 0.25rem;
+  }
+
+  .sidebar.compact .sidebar-brand-title,
+  .sidebar.compact .sidebar-hide-compact {
+    display: none;
   }
 
   .sidebar.compact .sidebar-nav,
@@ -1643,14 +1661,15 @@ img {
 .ai-dock {
   position: fixed;
   top: 0;
-  left: 0;
+  right: 0;
+  left: auto;
   bottom: 0;
   width: min(370px, 92vw);
   z-index: 55;
   display: flex;
   flex-direction: column;
   background: var(--surface);
-  border-right: 1px solid var(--border);
+  border-left: 1px solid var(--border);
   box-shadow: var(--shadow-lg);
 }
 
@@ -1666,6 +1685,7 @@ img {
   .ai-dock {
     position: sticky;
     top: 0;
+    right: auto;
     height: 100dvh;
     width: 355px;
     flex-shrink: 0;
@@ -1760,7 +1780,8 @@ img {
 /* Floating Circular AI Launcher (shown when dock is minimized) */
 .ai-launcher-circle {
   position: fixed;
-  left: 1rem;
+  right: 1rem;
+  left: auto;
   bottom: calc(var(--bottom-nav-height) + 0.9rem);
   z-index: 45;
   width: 56px;
@@ -1782,7 +1803,8 @@ img {
 
 @media (min-width: 860px) {
   .ai-launcher-circle {
-    left: 1.35rem;
+    right: 1.35rem;
+    left: auto;
     bottom: 1.35rem;
   }
 }
@@ -2123,7 +2145,7 @@ img {
 }
 
 @media print {
-  .sidebar, .mobile-header, .bottom-nav, .floating-timer, .toast-stack, .no-print {
+  .sidebar, .ai-dock, .ai-launcher-circle, .mobile-header, .bottom-nav, .floating-timer, .toast-stack, .no-print {
     display: none !important;
   }
   .page-container {
