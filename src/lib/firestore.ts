@@ -987,7 +987,7 @@ export function subscribeUserData(uid: string, cb: SubscriptionCallbacks): () =>
 
   unsubs.push(
     onSnapshot(
-      query(collection(db, 'aiJobs'), where('uid', '==', uid), limit(25)),
+      query(collection(db, 'aiJobs'), where('uid', '==', uid), limit(60)),
       (snap) => {
         const list = snap.docs
           .map((d) => ({ id: d.id, ...(d.data() as Omit<AiJob, 'id'>) }))

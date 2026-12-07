@@ -64,6 +64,9 @@ export function AiScannerView({
   const [submitting, setSubmitting] = useState(false);
 
   // Recipe scan fields
+  const [recipeUploadMode, setRecipeUploadMode] = useState<'single' | 'book_batch'>('single');
+  const [pagesPerRecipe, setPagesPerRecipe] = useState<1 | 2>(1);
+  const [batchProgress, setBatchProgress] = useState<{ sent: number; total: number } | null>(null);
   const [rawText, setRawText] = useState('');
   const [bookId, setBookId] = useState(initialBookId);
   const [hint, setHint] = useState('');
@@ -93,22 +96,53 @@ export function AiScannerView({
 
   const handleFiles = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
+    const imageFiles = Array.from(fileList).filter((f) => f.type.startsWith('image/'));
+    if (imageFiles.length === 0) return;
+
     let current = [...images];
     let added = 0;
 
-    for (const file of Array.from(fileList)) {
-      if (!file.type.startsWith('image/')) continue;
-      if (current.length >= 4) {
-        notify('Maks 4 bilder per skann. Send inn disse bildene først.', 'warning');
+    // Auto-switch to Whole Cookbook Batch Mode if user drops/picks > 5 recipe pages!
+    let effectiveBatch = scanTab === 'recipe' && recipeUploadMode === 'book_batch';
+    if (scanTab === 'recipe' && !effectiveBatch && current.length + imageFiles.length > 5) {
+      setRecipeUploadMode('book_batch');
+      effectiveBatch = true;
+      notify(
+        `Byttet automatisk til «Hel kokebok»-kø for ${current.length + imageFiles.length} sider!`,
+        'info'
+      );
+    }
+
+    const maxAllowedCount = effectiveBatch ? 50 : 5;
+
+    for (const file of imageFiles) {
+      if (current.length >= maxAllowedCount) {
+        notify(
+          effectiveBatch
+            ? 'Maks 50 bilder per bunke. Send inn disse først, så kan du legge til flere.'
+            : 'Maks 5 bilder per skann. Bruk «Hel kokebok» for opptil 50 bilder samtidig.',
+          'warning'
+        );
         break;
       }
-      const remaining = MAX_AI_JOB_IMAGE_BYTES - getTotalImageBytes(current);
-      if (remaining < 45_000) {
-        notify('Maks bildeplass per skann er nådd. Send inn disse bildene først.', 'warning');
-        break;
-      }
+
       try {
-        const perImageBudget = Math.min(remaining, MAX_SINGLE_AI_IMAGE_BYTES);
+        let perImageBudget = MAX_SINGLE_AI_IMAGE_BYTES;
+        if (!effectiveBatch) {
+          const remaining = MAX_AI_JOB_IMAGE_BYTES - getTotalImageBytes(current);
+          if (remaining < 45_000) {
+            notify('Maks bildeplass for én enkelt jobb er nådd. Bytt til «Hel kokebok» for flere bilder.', 'warning');
+            break;
+          }
+          // When combining 3-5 pages into one single job, cap each page slightly tighter so all fit under 1 MiB
+          const adaptiveCap =
+            current.length + imageFiles.length >= 4 ? 150 * 1024 : MAX_SINGLE_AI_IMAGE_BYTES;
+          perImageBudget = Math.min(remaining, adaptiveCap);
+        } else {
+          // Each page/spread gets its own Firestore job -> generous sharp budget per page!
+          perImageBudget = 240 * 1024;
+        }
+
         const compressed = await compressImageToBudget(file, perImageBudget);
         if (compressed) {
           current = [...current, compressed];
@@ -175,6 +209,56 @@ export function AiScannerView({
     if (scanTab === 'recipe') {
       if (images.length === 0 && !rawText.trim()) {
         notify('Legg til minst ett bilde eller lim inn oppskriftstekst', 'warning');
+        return;
+      }
+
+      if (recipeUploadMode === 'book_batch' && images.length > 0) {
+        setSubmitting(true);
+        const chunks: string[][] = [];
+        for (let i = 0; i < images.length; i += pagesPerRecipe) {
+          chunks.push(images.slice(i, i + pagesPerRecipe));
+        }
+        setBatchProgress({ sent: 0, total: chunks.length });
+        try {
+          for (let idx = 0; idx < chunks.length; idx++) {
+            const pageLabel =
+              chunks[idx].length > 1
+                ? `Side ${idx * pagesPerRecipe + 1}–${idx * pagesPerRecipe + chunks[idx].length}`
+                : `Side ${idx + 1}`;
+            const batchHint = [hint.trim(), `Kokebok-bunke (${pageLabel} av ${images.length})`]
+              .filter(Boolean)
+              .join(' • ');
+
+            await createAiScanJob({
+              uid: user.uid,
+              userEmail: user.email,
+              mode,
+              bookId: bookId || null,
+              hint: batchHint,
+              images: chunks[idx],
+              rawText: idx === 0 ? rawText : '',
+            });
+            setBatchProgress({ sent: idx + 1, total: chunks.length });
+          }
+          setImages([]);
+          setRawText('');
+          setHint('');
+          notify(
+            aiAgentOnline
+              ? `La ${chunks.length} oppskriftsjobber i kø! T3 Code digitaliserer hele boka automatisk side for side.`
+              : `La ${chunks.length} oppskriftsjobber i kø — behandles så snart lokal T3 Code-bro er pålogget.`,
+            'success'
+          );
+        } catch (err) {
+          console.error('[Kokebok] Kokebok-bunke feilet:', err);
+          notify(
+            formatFirestoreActionError(err, 'Kunne ikke legge alle sidene i kø. Prøv igjen.'),
+            'error'
+          );
+        } finally {
+          setSubmitting(false);
+          setBatchProgress(null);
+        }
         return;
       }
 
@@ -381,14 +465,39 @@ export function AiScannerView({
 
           <h3 style={{ fontSize: '1.15rem', marginBottom: '0.35rem' }}>
             {scanTab === 'recipe'
-              ? 'Slipp oppskriftsbilder her, eller ta bilde'
+              ? recipeUploadMode === 'book_batch'
+                ? 'Slipp hele kokeboka her (opptil 50 bilder på én gang!)'
+                : 'Slipp oppskriftsbilder her, eller ta bilde'
               : 'Ta bilde av kjøleskapet, skuffene eller matskapet'}
           </h3>
           <p className="field-hint" style={{ marginBottom: '1.1rem' }}>
             {scanTab === 'recipe'
-              ? 'Last opp én eller flere sider av samme oppskrift (f.eks. forside og bakside).'
-              : 'Last gjerne opp 2–3 bilder (f.eks. hyller + kjøleskapsdør) så ser AI-en alt du har.'}
+              ? recipeUploadMode === 'book_batch'
+                ? 'Velg 10, 20 eller 50 sider samtidig — T3 Code legger dem i kø og digitaliserer én etter én rett inn i valgt kokebok.'
+                : 'Last opp 1–5 sider av samme oppskrift, eller velg flere bilder så byttes det automatisk til «Hel kokebok»-kø.'
+              : 'Last gjerne opp opptil 5 bilder (hyller, dør, grønnsaksskuff og skap) så ser AI-en alt du har.'}
           </p>
+
+          {scanTab === 'recipe' && (
+            <div className="row" style={{ justifyContent: 'center', marginBottom: '0.9rem' }}>
+              <div className="tabs" role="radiogroup" aria-label="Opplastingsmodus">
+                <button
+                  type="button"
+                  className={`tab-btn ${recipeUploadMode === 'single' ? 'active' : ''}`}
+                  onClick={() => setRecipeUploadMode('single')}
+                >
+                  Én oppskrift (1–5 sider)
+                </button>
+                <button
+                  type="button"
+                  className={`tab-btn ${recipeUploadMode === 'book_batch' ? 'active' : ''}`}
+                  onClick={() => setRecipeUploadMode('book_batch')}
+                >
+                  Hel kokebok (opptil 50 bilder)
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="row" style={{ justifyContent: 'center' }}>
             <button
@@ -431,19 +540,52 @@ export function AiScannerView({
           />
 
           {images.length > 0 && (
-            <div className="preview-grid" style={{ justifyContent: 'center' }}>
-              {images.map((src, i) => (
-                <div key={i} className="preview-thumb">
-                  <img src={src} alt={`Bilde ${i + 1}`} />
-                  <button
-                    type="button"
-                    onClick={() => setImages((prev) => prev.filter((_, idx) => idx !== i))}
-                    aria-label="Fjern bilde"
-                  >
-                    <X size={13} />
-                  </button>
-                </div>
-              ))}
+            <div style={{ marginTop: '1rem' }}>
+              <div className="row" style={{ justifyContent: 'center', gap: '0.75rem', marginBottom: '0.5rem' }}>
+                <span className="tag ai tabular">
+                  {images.length} {images.length === 1 ? 'bilde' : 'bilder'} valgt
+                  {scanTab === 'recipe' && recipeUploadMode === 'book_batch'
+                    ? ` → ${Math.ceil(images.length / pagesPerRecipe)} oppskriftsjobber i kø`
+                    : ''}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ padding: '0.2rem 0.5rem', minHeight: 26, fontSize: '0.78rem' }}
+                  onClick={() => setImages([])}
+                >
+                  Tøm alle
+                </button>
+              </div>
+              <div className="preview-grid" style={{ justifyContent: 'center', marginTop: 0 }}>
+                {images.map((src, i) => (
+                  <div key={i} className="preview-thumb">
+                    <img src={src} alt={`Bilde ${i + 1}`} />
+                    <span
+                      style={{
+                        position: 'absolute',
+                        left: 4,
+                        bottom: 4,
+                        padding: '0.08rem 0.38rem',
+                        borderRadius: 999,
+                        background: 'rgba(26, 34, 30, 0.78)',
+                        color: '#FFF',
+                        fontSize: '0.68rem',
+                        fontWeight: 700,
+                      }}
+                    >
+                      #{i + 1}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setImages((prev) => prev.filter((_, idx) => idx !== i))}
+                      aria-label="Fjern bilde"
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </div>
@@ -495,6 +637,33 @@ export function AiScannerView({
               </div>
             </div>
 
+            {recipeUploadMode === 'book_batch' && (
+              <div className="row-between card card-pad" style={{ background: 'var(--bg-subtle)', padding: '0.75rem 1rem' }}>
+                <div>
+                  <strong style={{ fontSize: '0.9rem', display: 'block' }}>Sider per oppskrift i boka</strong>
+                  <span className="field-hint" style={{ margin: 0 }}>
+                    Velg «1 side» hvis hver side har sin egen oppskrift, eller «2 sider» hvis hver oppskrift går over et oppslag.
+                  </span>
+                </div>
+                <div className="tabs">
+                  <button
+                    type="button"
+                    className={`tab-btn ${pagesPerRecipe === 1 ? 'active' : ''}`}
+                    onClick={() => setPagesPerRecipe(1)}
+                  >
+                    1 side
+                  </button>
+                  <button
+                    type="button"
+                    className={`tab-btn ${pagesPerRecipe === 2 ? 'active' : ''}`}
+                    onClick={() => setPagesPerRecipe(2)}
+                  >
+                    2 sider
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="row-between" style={{ paddingTop: '0.35rem' }}>
               <div className="tabs" role="radiogroup" aria-label="Lagringsmodus">
                 <button
@@ -519,7 +688,13 @@ export function AiScannerView({
                 disabled={submitting || !hasAiAccess || (images.length === 0 && !rawText.trim())}
               >
                 <Sparkles size={16} />
-                {submitting ? 'Sender...' : 'Skann oppskrift'}
+                {batchProgress
+                  ? `Legger i kø (${batchProgress.sent}/${batchProgress.total})...`
+                  : submitting
+                    ? 'Sender...'
+                    : recipeUploadMode === 'book_batch' && images.length > 0
+                      ? `Digitaliser alle ${images.length} sider`
+                      : 'Skann oppskrift'}
               </button>
             </div>
           </>
@@ -619,7 +794,19 @@ export function AiScannerView({
       <section>
         <div className="section-bar" style={{ marginTop: '0.5rem' }}>
           <h2>Dine AI-skanninger</h2>
-          <span className="field-hint">Oppdateres automatisk i sanntid</span>
+          {(() => {
+            const processingCount = scannerJobs.filter((j) => j.status === 'processing').length;
+            const pendingCount = scannerJobs.filter((j) => j.status === 'pending').length;
+            if (processingCount + pendingCount > 0) {
+              return (
+                <span className="tag ai tabular">
+                  <Loader2 size={12} className="spin" /> {processingCount} pågår
+                  {pendingCount > 0 ? ` · ${pendingCount} i kø` : ''}
+                </span>
+              );
+            }
+            return <span className="field-hint">Oppdateres automatisk i sanntid</span>;
+          })()}
         </div>
 
         {scannerJobs.length === 0 ? (

@@ -491,14 +491,14 @@ async function main() {
     return updates.length;
   }
 
-  async function processJob(docSnap) {
+  async function processJob(docSnap, prelockedUid = null) {
     const jobId = docSnap.id;
     if (activeJobs.has(jobId)) return;
     activeJobs.add(jobId);
 
     const jobRef = docSnap.ref;
     const jobDir = path.join(TMP_ROOT, jobId);
-    let lockedUid = null;
+    let lockedUid = prelockedUid;
 
     try {
       const claimed = await db.runTransaction(async (tx) => {
@@ -595,16 +595,11 @@ async function main() {
       }
 
       // ===== AI JOBS (STRICT GUARDRAILS + CHEAP MODELS ONLY) =====
-      if (activeUsers.has(claimed.uid)) {
-        await jobRef.update({
-          status: 'failed',
-          error: 'Du har allerede en aktiv AI-forespørsel. Vent til den er ferdig.',
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
-        return;
+      // Queueing is handled before claiming in drainQueue(); keep activeUsers lock as safety guard.
+      if (lockedUid !== claimed.uid) {
+        activeUsers.add(claimed.uid);
+        lockedUid = claimed.uid;
       }
-      activeUsers.add(claimed.uid);
-      lockedUid = claimed.uid;
 
       const textToCheck = [
         claimed.chatPrompt || '',
@@ -949,17 +944,53 @@ async function main() {
       activeJobs.delete(jobId);
       if (lockedUid) activeUsers.delete(lockedUid);
       fs.rmSync(jobDir, { recursive: true, force: true });
+      setImmediate(() => drainPendingQueue());
     }
   }
 
-  console.log('[Kokebok Agent] Lytter i sanntid på Firestore aiJobs (oppskrift, kjøleskap, chat, MatPrat)...');
+  let latestPendingDocs = [];
+
+  function isZeroAiJobType(jobType) {
+    return jobType === 'matprat_search' || jobType === 'matprat_import' || jobType === 'find_recipe_image';
+  }
+
+  function drainPendingQueue() {
+    // Process oldest pending jobs first so multi-page cookbook batches run in exact page order
+    const ordered = [...latestPendingDocs].sort((a, b) => {
+      const ta = a.data()?.createdAt?.toMillis?.() || 0;
+      const tb = b.data()?.createdAt?.toMillis?.() || 0;
+      return ta - tb;
+    });
+
+    for (const docSnap of ordered) {
+      if (activeJobs.has(docSnap.id)) continue;
+      const data = docSnap.data();
+      if (!data || data.status !== 'pending') continue;
+      const jobType = String(data.jobType || 'recipe');
+
+      if (isZeroAiJobType(jobType)) {
+        processJob(docSnap);
+        continue;
+      }
+
+      const uid = String(data.uid || '');
+      if (!uid || activeUsers.has(uid)) {
+        // Leave pending in queue; will be picked up automatically when current job finishes
+        continue;
+      }
+
+      activeUsers.add(uid);
+      processJob(docSnap, uid);
+    }
+  }
+
+  console.log('[Kokebok Agent] Lytter i sanntid på Firestore aiJobs (oppskrift, hel kokebok-kø, kjøleskap, chat, MatPrat)...');
   db.collection('aiJobs')
     .where('status', '==', 'pending')
     .onSnapshot(
       (snapshot) => {
-        for (const docSnap of snapshot.docs) {
-          processJob(docSnap);
-        }
+        latestPendingDocs = snapshot.docs;
+        drainPendingQueue();
       },
       (err) => {
         console.error('[Kokebok Agent] Firestore-lytter feilet:', err.message);
