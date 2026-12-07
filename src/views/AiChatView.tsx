@@ -37,6 +37,7 @@ export function AiChatView({ initialPrompt = '', onNavigate }: AiChatViewProps) 
   const { user } = useAuth();
   const {
     recipes,
+    books,
     pantryItems,
     shoppingList,
     mealPlan,
@@ -112,6 +113,7 @@ export function AiChatView({ initialPrompt = '', onNavigate }: AiChatViewProps) 
           category: r.category,
           ingredients: r.ingredients,
         })),
+        books: books.map((b) => ({ id: b.id, name: b.name })),
         shoppingList,
         mealPlan,
       });

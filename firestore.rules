@@ -16,17 +16,32 @@ service cloud.firestore {
         : '';
     }
 
+    // Primary admin for Familiens Kokebok AI controls & usage monitoring
+    function isAdmin() {
+      return userEmailLower() == 'halvor.thorsenh@gmail.com'
+        || (
+          isAuth()
+          && exists(/databases/$(database)/documents/system/aiConfig)
+          && get(/databases/$(database)/documents/system/aiConfig).data.ownerUid == request.auth.uid
+        );
+    }
+
+    function isPaused() {
+      return exists(/databases/$(database)/documents/system/aiConfig)
+        && 'pausedEmails' in get(/databases/$(database)/documents/system/aiConfig).data
+        && userEmailLower() in get(/databases/$(database)/documents/system/aiConfig).data.pausedEmails;
+    }
+
     function hasAiAccess() {
-      return isAuth()
-        && exists(/databases/$(database)/documents/system/aiConfig)
-        && (
-          get(/databases/$(database)/documents/system/aiConfig).data.ownerUid == request.auth.uid
-          || (
-            userEmailLower() != ''
-            && (
-              get(/databases/$(database)/documents/system/aiConfig).data.ownerEmail == userEmailLower()
-              || userEmailLower() in get(/databases/$(database)/documents/system/aiConfig).data.allowedEmails
-            )
+      return isAdmin()
+        || (
+          isAuth()
+          && !isPaused()
+          && exists(/databases/$(database)/documents/system/aiConfig)
+          && userEmailLower() != ''
+          && (
+            get(/databases/$(database)/documents/system/aiConfig).data.ownerEmail == userEmailLower()
+            || userEmailLower() in get(/databases/$(database)/documents/system/aiConfig).data.allowedEmails
           )
         );
     }
@@ -102,21 +117,21 @@ service cloud.firestore {
     }
 
     // ===== LOCAL T3 CODE AI AGENT SYSTEM =====
-    // Heartbeat written exclusively by local T3 Code bridge (Firebase Admin SDK)
     match /system/aiAgentStatus {
       allow read: if isAuth();
       allow write: if false;
     }
 
-    // Owner + approved family/friends allowlist for AI recipe scanning
     match /system/aiConfig {
       allow read: if isAuth();
-      allow create: if isAuth()
-        && request.resource.data.ownerUid == request.auth.uid;
-      allow update: if isAuth()
-        && resource.data.ownerUid == request.auth.uid
-        && request.resource.data.ownerUid == request.auth.uid;
+      allow create, update: if isAdmin();
       allow delete: if false;
+    }
+
+    // Per-user AI usage & abuse metrics (written only by local bridge Admin SDK)
+    match /aiUsage/{usageUid} {
+      allow read: if isAdmin() || isOwner(usageUid);
+      allow write: if false;
     }
 
     // AI recipe, fridge, chat & MatPrat job queue
@@ -132,9 +147,8 @@ service cloud.firestore {
             && (!('jobType' in request.resource.data) || request.resource.data.jobType in ['recipe', 'fridge', 'chat'])
           )
         );
-      allow read: if isAuth() && resource.data.uid == request.auth.uid;
-      allow delete: if isAuth() && resource.data.uid == request.auth.uid;
-      // Only local T3 Code bridge (Admin SDK) updates status/result
+      allow read: if isAuth() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow delete: if isAuth() && (resource.data.uid == request.auth.uid || isAdmin());
       allow update: if false;
     }
   }

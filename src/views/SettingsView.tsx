@@ -14,11 +14,16 @@ import {
 import {
   CHEAP_MODELS_CATALOG,
   DEFAULT_CHEAP_MODEL_QUEUE,
+  type AppRoute,
   type CheapModelEntry,
   type PantryCategory,
 } from '../types';
 
-export function SettingsView() {
+interface SettingsViewProps {
+  onNavigate?: (route: AppRoute) => void;
+}
+
+export function SettingsView({ onNavigate }: SettingsViewProps) {
   const { user, logout } = useAuth();
   const {
     recipes,
@@ -316,6 +321,21 @@ export function SettingsView() {
           </div>
         ) : isAiOwner ? (
           <div className="stack">
+            {onNavigate && (
+              <div className="row-between" style={{ padding: '0.75rem 0.9rem', borderRadius: 'var(--radius-sm)', background: 'var(--accent-soft)' }}>
+                <div>
+                  <strong style={{ color: 'var(--accent)' }}>Admin-dashboard for AI-tilgang & forbruk</strong>
+                  <div className="field-hint">Se live usage per bruker, blokkerte forsøk, pause/fjerne brukere og styre modellkøen.</div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => onNavigate({ view: 'admin' })}
+                >
+                  Åpne Admin
+                </button>
+              </div>
+            )}
             <p className="field-hint" style={{ margin: 0 }}>
               Du eier den lokale T3 Code-broen. Legg til e-postadresser for familie og venner som skal få bruke AI-oppskriftsskanneren:
             </p>

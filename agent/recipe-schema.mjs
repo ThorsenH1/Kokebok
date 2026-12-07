@@ -184,10 +184,26 @@ export function normalizeChatAgentResult(raw) {
   if (Array.isArray(raw.recipesToSave)) {
     for (const r of raw.recipesToSave) {
       try {
-        recipesToSave.push(normalizeParsedRecipe(r));
+        recipesToSave.push({
+          ...normalizeParsedRecipe(r),
+          bookName: String(r?.bookName ?? '').trim(),
+        });
       } catch {
         // Ignore incomplete recipe drafts
       }
+    }
+  }
+
+  const matpratToImport = [];
+  if (Array.isArray(raw.matpratToImport)) {
+    for (const item of raw.matpratToImport) {
+      if (!item || typeof item !== 'object') continue;
+      const query = String(item.query ?? '').trim();
+      if (!query) continue;
+      matpratToImport.push({
+        query,
+        bookName: String(item.bookName ?? '').trim(),
+      });
     }
   }
 
@@ -253,6 +269,7 @@ export function normalizeChatAgentResult(raw) {
   return {
     reply,
     recipesToSave,
+    matpratToImport,
     shoppingToAdd,
     pantryToAdd,
     pantryToDeduct,

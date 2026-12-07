@@ -154,15 +154,81 @@ async function main() {
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 
+  const ADMIN_EMAIL = 'halvor.thorsenh@gmail.com';
   const activeJobs = new Set();
   const activeUsers = new Set();
   const lastGuestRunAt = new Map();
+
+  async function recordAiUsage({ uid, email, jobType, modelUsed, blocked = false }) {
+    const todayDate = new Date().toISOString().slice(0, 10);
+    const ref = db.collection('aiUsage').doc(uid);
+    try {
+      await db.runTransaction(async (tx) => {
+        const snap = await tx.get(ref);
+        const cur = snap.exists ? snap.data() || {} : {};
+        const sameDay = cur.todayDate === todayDate;
+        tx.set(
+          ref,
+          {
+            uid,
+            email: String(email || cur.email || '').toLowerCase(),
+            todayDate,
+            todayCount: blocked
+              ? sameDay
+                ? Number(cur.todayCount || 0)
+                : 0
+              : (sameDay ? Number(cur.todayCount || 0) : 0) + 1,
+            totalCount: Number(cur.totalCount || 0) + (blocked ? 0 : 1),
+            blockedCount: Number(cur.blockedCount || 0) + (blocked ? 1 : 0),
+            lastJobType: jobType,
+            ...(modelUsed ? { lastModelUsed: modelUsed } : {}),
+            lastUsedAt: admin.firestore.FieldValue.serverTimestamp(),
+          },
+          { merge: true }
+        );
+      });
+    } catch (err) {
+      console.warn('[Kokebok Agent] Kunne ikke logge aiUsage:', err.message);
+    }
+  }
+
+  async function resolveOrCreateCookbook(uid, bookName) {
+    const wanted = String(bookName || '').trim();
+    if (!wanted) return { bookId: null, resolvedName: '' };
+    const booksCol = db.collection('users').doc(uid).collection('books');
+    const snap = await booksCol.get();
+    const wantedLower = wanted.toLowerCase();
+
+    const exact = snap.docs.find((d) => String(d.data()?.name || '').trim().toLowerCase() === wantedLower);
+    if (exact) return { bookId: exact.id, resolvedName: String(exact.data().name) };
+
+    const partial = snap.docs.find((d) => {
+      const n = String(d.data()?.name || '').trim().toLowerCase();
+      return n && (n.includes(wantedLower) || wantedLower.includes(n));
+    });
+    if (partial) return { bookId: partial.id, resolvedName: String(partial.data().name) };
+
+    // Create the requested cookbook automatically so the user's recipe lands right in it
+    const created = await booksCol.add({
+      name: wanted,
+      description: 'Opprettet av Kjøkken-AI',
+      owner: '',
+      year: String(new Date().getFullYear()),
+      coverImage: null,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return { bookId: created.id, resolvedName: wanted };
+  }
 
   async function getAiConfigAndQuota(uid, userEmail) {
     const cfgSnap = await configRef.get();
     const cfg = cfgSnap.exists ? cfgSnap.data() || {} : {};
     const emailLower = String(userEmail || '').toLowerCase();
-    const isOwner = cfg.ownerUid === uid || (cfg.ownerEmail && cfg.ownerEmail === emailLower);
+    const isOwner =
+      emailLower === ADMIN_EMAIL ||
+      cfg.ownerUid === uid ||
+      (cfg.ownerEmail && cfg.ownerEmail === emailLower);
     const modelOrder = resolveSafeModelQueue(cfg.modelQueue).map((m) => ({
       id: m.id,
       effort: m.effort,
@@ -170,6 +236,16 @@ async function main() {
 
     if (isOwner) {
       return { allowed: true, isOwner: true, modelOrder };
+    }
+
+    const pausedEmails = Array.isArray(cfg.pausedEmails) ? cfg.pausedEmails : [];
+    if (pausedEmails.includes(emailLower)) {
+      return {
+        allowed: false,
+        isOwner: false,
+        modelOrder,
+        reason: 'AI-tilgangen din er midlertidig pauset av administrator.',
+      };
     }
 
     // Cooldown for non-owner users to prevent flooding
@@ -392,6 +468,7 @@ async function main() {
         imagesCount: images.length,
       });
       if (!safety.ok) {
+        await recordAiUsage({ uid: claimed.uid, email: claimed.userEmail, jobType, blocked: true });
         if (jobType === 'chat') {
           await db.collection('users').doc(claimed.uid).collection('aiChat').add({
             role: 'assistant',
@@ -456,6 +533,7 @@ async function main() {
           today: ctx.today || new Date().toISOString().slice(0, 10),
           pantry: Array.isArray(ctx.pantry) ? ctx.pantry : [],
           recipes: Array.isArray(ctx.recipes) ? ctx.recipes : [],
+          books: Array.isArray(ctx.books) ? ctx.books.map((b) => ({ name: String(b?.name || '') })).filter((b) => b.name) : [],
           shoppingList: Array.isArray(ctx.shoppingList) ? ctx.shoppingList : [],
           mealPlanSummary,
           modelOrder: access.modelOrder,
@@ -474,16 +552,51 @@ async function main() {
         const chatResult = normalizeChatAgentResult(output.chatResult);
         const executedActions = [];
 
+        // 1) Import requested MatPrat.no recipes directly into the specified cookbook!
+        for (const req of chatResult.matpratToImport || []) {
+          try {
+            const urls = await getMatpratSitemapUrls();
+            const hits = searchMatpratCatalog(urls, req.query, 3);
+            if (hits.length > 0) {
+              const mpRecipe = await fetchMatpratRecipe(hits[0].url);
+              const { bookId, resolvedName } = await resolveOrCreateCookbook(claimed.uid, req.bookName);
+              const rRef = await db.collection('users').doc(claimed.uid).collection('recipes').add({
+                ...mpRecipe,
+                bookId,
+                aiGenerated: false,
+                createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+              });
+              executedActions.push({
+                type: 'save_recipe',
+                label: resolvedName
+                  ? `MatPrat: «${mpRecipe.name}» → ${resolvedName}`
+                  : `MatPrat: «${mpRecipe.name}»`,
+                recipeId: rRef.id,
+              });
+            }
+          } catch (mpErr) {
+            console.warn(`[Kokebok Agent] MatPrat-import i chat feilet (${req.query}):`, mpErr.message);
+          }
+        }
+
+        // 2) Save AI-authored recipes (also supporting bookName!)
         for (const r of chatResult.recipesToSave) {
+          const { bookName, ...recipeFields } = r;
+          const { bookId, resolvedName } = await resolveOrCreateCookbook(claimed.uid, bookName);
           const rRef = await db.collection('users').doc(claimed.uid).collection('recipes').add({
-            ...r,
-            bookId: null,
+            ...recipeFields,
+            bookId,
             images: [],
             aiGenerated: true,
             createdAt: admin.firestore.FieldValue.serverTimestamp(),
             updatedAt: admin.firestore.FieldValue.serverTimestamp(),
           });
-          executedActions.push({ type: 'save_recipe', label: `Lagret «${r.name}»`, recipeId: rRef.id });
+          executedActions.push({
+            type: 'save_recipe',
+            label: resolvedName ? `Lagret «${r.name}» → ${resolvedName}` : `Lagret «${r.name}»`,
+            recipeId: rRef.id,
+          });
         }
 
         if (chatResult.shoppingToAdd.length > 0) {
@@ -536,6 +649,12 @@ async function main() {
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         });
 
+        await recordAiUsage({
+          uid: claimed.uid,
+          email: claimed.userEmail,
+          jobType: 'chat',
+          modelUsed: output.modelUsed || 'T3 Code',
+        });
         await publishStatus(true, { activeModel: output.modelUsed || 'T3 Code' });
         console.log(`[Kokebok Agent] Chat fullført (${output.modelUsed}, ${executedActions.length} handlinger)`);
         return;
@@ -588,6 +707,12 @@ async function main() {
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         });
 
+        await recordAiUsage({
+          uid: claimed.uid,
+          email: claimed.userEmail,
+          jobType: 'fridge',
+          modelUsed: output.modelUsed || 'T3 Code',
+        });
         await publishStatus(true, { activeModel: output.modelUsed || 'T3 Code' });
         console.log(`[Kokebok Agent] Kjøleskap fullført (${output.modelUsed})`);
         return;
@@ -642,6 +767,12 @@ async function main() {
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       });
 
+      await recordAiUsage({
+        uid: claimed.uid,
+        email: claimed.userEmail,
+        jobType: 'recipe',
+        modelUsed: output.modelUsed || 'T3 Code',
+      });
       await publishStatus(true, { activeModel: output.modelUsed || 'T3 Code' });
       console.log(`[Kokebok Agent] Oppskrift fullført -> "${recipe.name}" (${output.modelUsed})`);
     } catch (err) {

@@ -21,6 +21,7 @@ import type {
   AiAgentStatus,
   AiConfig,
   AiJob,
+  AiUsageRecord,
   Category,
   ChatMessage,
   Cookbook,
@@ -396,6 +397,9 @@ export async function saveAiConfig(config: AiConfig): Promise<void> {
       allowedEmails: Array.from(
         new Set(config.allowedEmails.map((e) => e.trim().toLowerCase()).filter(Boolean))
       ),
+      pausedEmails: Array.from(
+        new Set((config.pausedEmails || []).map((e) => e.trim().toLowerCase()).filter(Boolean))
+      ),
       dailyLimit: Math.max(1, Math.min(200, Math.round(config.dailyLimit || 15))),
       ...(config.modelQueue ? { modelQueue: config.modelQueue } : {}),
       updatedAt: serverTimestamp(),
@@ -516,6 +520,7 @@ export async function sendAiChatMessage(input: {
   history: Array<{ role: 'user' | 'assistant'; text: string }>;
   pantry: Array<{ id: string; name: string; quantity: number; unit: string; expiryDate?: string }>;
   recipes: Array<{ id: string; name: string; category: string; ingredients: string }>;
+  books: Array<{ id: string; name: string }>;
   shoppingList: Array<{ text: string; checked: boolean }>;
   mealPlan: MealPlan;
 }): Promise<string> {
@@ -546,6 +551,7 @@ export async function sendAiChatMessage(input: {
         category: r.category,
         ingredients: r.ingredients.slice(0, 450),
       })),
+      books: input.books.slice(0, 40).map((b) => ({ id: b.id, name: b.name })),
       shoppingList: input.shoppingList.filter((i) => !i.checked).slice(0, 50).map((i) => i.text),
       mealPlan: input.mealPlan,
       today: new Date().toISOString().slice(0, 10),
@@ -584,6 +590,20 @@ export interface SubscriptionCallbacks {
   onAiConfig: (config: AiConfig | null) => void;
   onAiJobs: (jobs: AiJob[]) => void;
   onAiChat: (messages: ChatMessage[]) => void;
+  onAiUsage?: (usage: AiUsageRecord[]) => void;
+}
+
+export function subscribeAdminUsage(onUsage: (usage: AiUsageRecord[]) => void): Unsubscribe {
+  return onSnapshot(
+    collection(db, 'aiUsage'),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => ({ uid: d.id, ...(d.data() as Omit<AiUsageRecord, 'uid'>) }))
+        .sort((a, b) => (b.todayCount || 0) - (a.todayCount || 0) || (b.totalCount || 0) - (a.totalCount || 0));
+      onUsage(list);
+    },
+    () => onUsage([])
+  );
 }
 
 export function subscribeUserData(uid: string, cb: SubscriptionCallbacks): () => void {

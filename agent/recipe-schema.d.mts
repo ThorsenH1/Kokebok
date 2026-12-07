@@ -35,7 +35,8 @@ export declare function mergeShoppingItems(
 
 export declare function normalizeChatAgentResult(raw: unknown): {
   reply: string;
-  recipesToSave: Array<ReturnType<typeof normalizeParsedRecipe>>;
+  recipesToSave: Array<ReturnType<typeof normalizeParsedRecipe> & { bookName: string }>;
+  matpratToImport: Array<{ query: string; bookName: string }>;
   shoppingToAdd: string[];
   pantryToAdd: Array<{ name: string; quantity: number; unit: string; category: string }>;
   pantryToDeduct: Array<{ name: string; amount: number; removeAll: boolean }>;

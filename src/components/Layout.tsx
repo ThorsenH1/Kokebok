@@ -5,44 +5,59 @@ import {
   Clock,
   Globe,
   Home,
-  MessageSquare,
   Package,
   ScanLine,
   Settings,
+  ShieldCheck,
+  Sparkles,
   Users,
   UtensilsCrossed,
   X,
 } from 'lucide-react';
 import { useData } from '../contexts/DataContext';
 import { useTimer } from '../contexts/TimerContext';
+import { AiChatDock } from './AiChatDock';
 import { TimerModal } from './TimerModal';
 import type { AppRoute } from '../types';
 
 interface LayoutProps {
   route: AppRoute;
+  chatOpen: boolean;
+  chatPrefill: string;
+  onConsumeChatPrefill: () => void;
+  onToggleChat: (open: boolean) => void;
   onNavigate: (route: AppRoute) => void;
   children: React.ReactNode;
 }
 
-export function Layout({ route, onNavigate, children }: LayoutProps) {
-  const { aiAgentOnline, unreadSocialCount, toasts, dismissToast } = useData();
+export function Layout({
+  route,
+  chatOpen,
+  chatPrefill,
+  onConsumeChatPrefill,
+  onToggleChat,
+  onNavigate,
+  children,
+}: LayoutProps) {
+  const { aiAgentOnline, isAiOwner, unreadSocialCount, toasts, dismissToast } = useData();
   const timer = useTimer();
 
   const isActive = (views: AppRoute['view'][]) => views.includes(route.view);
 
   return (
-    <div className="app-shell">
-      {/* Desktop Sidebar Rail */}
-      <aside className="sidebar" aria-label="Hovednavigasjon">
+    <div className={`app-shell ${chatOpen ? 'chat-docked' : ''}`}>
+      {/* Desktop Navigation Rail (auto-compacts cleanly when AI Chat Dock is open -> zero overlap!) */}
+      <aside className={`sidebar ${chatOpen ? 'compact' : ''}`} aria-label="Hovednavigasjon">
         <button
           type="button"
           className="sidebar-brand"
           onClick={() => onNavigate({ view: 'dashboard' })}
+          title="Familiens Kokebok"
         >
           <span className="sidebar-brand-icon">
             <BookOpen size={18} />
           </span>
-          <span className="sidebar-brand-title">Familiens Kokebok</span>
+          {!chatOpen && <span className="sidebar-brand-title">Familiens Kokebok</span>}
         </button>
 
         <nav className="sidebar-nav">
@@ -50,86 +65,117 @@ export function Layout({ route, onNavigate, children }: LayoutProps) {
             type="button"
             className={`nav-item ${isActive(['dashboard']) ? 'active' : ''}`}
             onClick={() => onNavigate({ view: 'dashboard' })}
+            title="Hjem"
           >
-            <Home size={18} /> Hjem
+            <Home size={18} />
+            <span>Hjem</span>
           </button>
 
           <button
             type="button"
             className={`nav-item ${isActive(['recipes', 'recipe-detail', 'recipe-editor']) ? 'active' : ''}`}
             onClick={() => onNavigate({ view: 'recipes' })}
+            title="Oppskrifter"
           >
-            <UtensilsCrossed size={18} /> Oppskrifter
+            <UtensilsCrossed size={18} />
+            <span>Oppskrifter</span>
           </button>
 
           <button
             type="button"
-            className={`nav-item ai-highlight`}
+            className={`nav-item ai-highlight ${isActive(['ai-scanner']) ? 'active-ai' : ''}`}
             onClick={() => onNavigate({ view: 'ai-scanner' })}
+            title="AI-skanner"
           >
             <ScanLine size={18} />
             <span>AI-skanner</span>
-            <span
-              className={`status-dot ${aiAgentOnline ? 'online' : 'offline'}`}
-              style={{ marginLeft: 'auto' }}
-              title={aiAgentOnline ? 'T3 Code AI tilkoblet' : 'T3 Code AI frakoblet (kø)'}
-            />
-          </button>
-
-          <button
-            type="button"
-            className={`nav-item ${isActive(['ai-chat']) ? 'active' : ''}`}
-            onClick={() => onNavigate({ view: 'ai-chat' })}
-          >
-            <MessageSquare size={18} /> Kjøkken-AI Chat
+            {!chatOpen && (
+              <span
+                className={`status-dot ${aiAgentOnline ? 'online' : 'offline'}`}
+                style={{ marginLeft: 'auto' }}
+              />
+            )}
           </button>
 
           <button
             type="button"
             className={`nav-item ${isActive(['matprat']) ? 'active' : ''}`}
             onClick={() => onNavigate({ view: 'matprat' })}
+            title="Hent fra MatPrat.no"
           >
-            <Globe size={18} /> Hent fra MatPrat
+            <Globe size={18} />
+            <span>MatPrat</span>
           </button>
 
           <button
             type="button"
             className={`nav-item ${isActive(['books', 'book-detail', 'book-editor']) ? 'active' : ''}`}
             onClick={() => onNavigate({ view: 'books' })}
+            title="Kokebøker"
           >
-            <BookOpen size={18} /> Kokebøker
+            <BookOpen size={18} />
+            <span>Kokebøker</span>
           </button>
 
           <button
             type="button"
             className={`nav-item ${isActive(['planner']) ? 'active' : ''}`}
             onClick={() => onNavigate({ view: 'planner', tab: 'mealplan' })}
+            title="Ukemeny & Handleliste"
           >
-            <CalendarDays size={18} /> Ukemeny & Handel
+            <CalendarDays size={18} />
+            <span>Plan & Handel</span>
           </button>
 
           <button
             type="button"
             className={`nav-item ${isActive(['pantry']) ? 'active' : ''}`}
             onClick={() => onNavigate({ view: 'pantry' })}
+            title="Matkammer"
           >
-            <Package size={18} /> Matkammer
+            <Package size={18} />
+            <span>Matkammer</span>
           </button>
         </nav>
 
         <div className="sidebar-footer">
           <button
             type="button"
+            className={`nav-item ${chatOpen ? 'active' : ''}`}
+            onClick={() => onToggleChat(!chatOpen)}
+            title={chatOpen ? 'Minimer Kjøkken-AI' : 'Åpne Kjøkken-AI Chat'}
+          >
+            <Sparkles size={18} />
+            <span>Kjøkken-AI</span>
+          </button>
+
+          <button
+            type="button"
             className={`nav-item ${isActive(['friends']) ? 'active' : ''}`}
             onClick={() => onNavigate({ view: 'friends' })}
+            title="Venner & Deling"
           >
-            <Users size={18} /> Venner & Deling
+            <Users size={18} />
+            <span>Venner</span>
             {unreadSocialCount > 0 && <span className="nav-badge">{unreadSocialCount}</span>}
           </button>
 
-          <button type="button" className="nav-item" onClick={timer.openModal}>
-            <Clock size={18} /> Koketimer
-            {timer.secondsLeft > 0 && (
+          {isAiOwner && (
+            <button
+              type="button"
+              className={`nav-item ${isActive(['admin']) ? 'active' : ''}`}
+              onClick={() => onNavigate({ view: 'admin' })}
+              title="Admin (AI-tilgang & forbruk)"
+            >
+              <ShieldCheck size={18} />
+              <span>Admin</span>
+            </button>
+          )}
+
+          <button type="button" className="nav-item" onClick={timer.openModal} title="Koketimer">
+            <Clock size={18} />
+            <span>Timer</span>
+            {timer.secondsLeft > 0 && !chatOpen && (
               <span className="nav-badge tabular" style={{ background: 'var(--accent)' }}>
                 {timer.formattedTime}
               </span>
@@ -140,11 +186,23 @@ export function Layout({ route, onNavigate, children }: LayoutProps) {
             type="button"
             className={`nav-item ${isActive(['settings']) ? 'active' : ''}`}
             onClick={() => onNavigate({ view: 'settings' })}
+            title="Innstillinger"
           >
-            <Settings size={18} /> Innstillinger
+            <Settings size={18} />
+            <span>Innstillinger</span>
           </button>
         </div>
       </aside>
+
+      {/* Docked Left Kjøkken-AI Panel (integrated in flex flow — zero overlap!) OR Floating Circle */}
+      <AiChatDock
+        open={chatOpen}
+        prefillPrompt={chatPrefill}
+        onConsumePrefill={onConsumeChatPrefill}
+        onClose={() => onToggleChat(false)}
+        onOpen={() => onToggleChat(true)}
+        onNavigate={onNavigate}
+      />
 
       {/* Main Content */}
       <div className="main-area">
@@ -167,11 +225,11 @@ export function Layout({ route, onNavigate, children }: LayoutProps) {
             <button
               type="button"
               className="icon-btn"
-              onClick={() => onNavigate({ view: 'ai-chat' })}
-              aria-label="Kjøkken-AI Chat"
-              title="Kjøkken-AI Chat"
+              onClick={() => onNavigate({ view: 'matprat' })}
+              aria-label="Hent fra MatPrat"
+              title="MatPrat.no"
             >
-              <MessageSquare size={18} />
+              <Globe size={18} />
             </button>
             <button
               type="button"
@@ -191,6 +249,17 @@ export function Layout({ route, onNavigate, children }: LayoutProps) {
               <Users size={18} />
               {unreadSocialCount > 0 && <span className="dot-badge">{unreadSocialCount}</span>}
             </button>
+            {isAiOwner && (
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => onNavigate({ view: 'admin' })}
+                aria-label="Admin"
+                title="Admin"
+              >
+                <ShieldCheck size={18} />
+              </button>
+            )}
             <button
               type="button"
               className="icon-btn"

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { DataProvider } from './contexts/DataContext';
@@ -18,14 +18,51 @@ import { BookEditorView } from './views/BookEditorView';
 import { PlannerShoppingView } from './views/PlannerShoppingView';
 import { PantryView } from './views/PantryView';
 import { FriendsView } from './views/FriendsView';
+import { AdminView } from './views/AdminView';
 import { SettingsView } from './views/SettingsView';
 import type { AppRoute } from './types';
+
+const CHAT_OPEN_KEY = 'kokebok_ai_dock_open_v6';
+
+function getInitialChatOpen(): boolean {
+  try {
+    const saved = localStorage.getItem(CHAT_OPEN_KEY);
+    if (saved === 'true') return true;
+    if (saved === 'false') return false;
+  } catch {
+    // Ignore storage errors
+  }
+  return typeof window !== 'undefined' && window.innerWidth >= 1180;
+}
 
 function AuthenticatedApp() {
   const { user, loading } = useAuth();
   const [route, setRoute] = useState<AppRoute>({ view: 'dashboard' });
+  const [chatOpen, setChatOpen] = useState<boolean>(getInitialChatOpen);
+  const [chatPrefill, setChatPrefill] = useState('');
+
+  const handleToggleChat = useCallback((next: boolean) => {
+    setChatOpen(next);
+    try {
+      localStorage.setItem(CHAT_OPEN_KEY, String(next));
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const openChatWithPrompt = useCallback(
+    (prefill?: string) => {
+      if (prefill) setChatPrefill(prefill);
+      handleToggleChat(true);
+    },
+    [handleToggleChat]
+  );
 
   const navigate = (next: AppRoute) => {
+    if (next.view === 'ai-chat') {
+      openChatWithPrompt(next.initialPrompt);
+      return;
+    }
     setRoute(next);
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   };
@@ -46,8 +83,17 @@ function AuthenticatedApp() {
   }
 
   return (
-    <Layout route={route} onNavigate={navigate}>
-      {route.view === 'dashboard' && <DashboardView onNavigate={navigate} />}
+    <Layout
+      route={route}
+      chatOpen={chatOpen}
+      chatPrefill={chatPrefill}
+      onConsumeChatPrefill={() => setChatPrefill('')}
+      onToggleChat={handleToggleChat}
+      onNavigate={navigate}
+    >
+      {route.view === 'dashboard' && (
+        <DashboardView onNavigate={navigate} onOpenChat={openChatWithPrompt} />
+      )}
       {route.view === 'recipes' && (
         <RecipesView
           key={`${route.categoryId || ''}-${route.favoritesOnly ? 'fav' : ''}`}
@@ -96,7 +142,8 @@ function AuthenticatedApp() {
       )}
       {route.view === 'pantry' && <PantryView onNavigate={navigate} />}
       {route.view === 'friends' && <FriendsView onNavigate={navigate} />}
-      {route.view === 'settings' && <SettingsView />}
+      {route.view === 'admin' && <AdminView />}
+      {route.view === 'settings' && <SettingsView onNavigate={navigate} />}
     </Layout>
   );
 }

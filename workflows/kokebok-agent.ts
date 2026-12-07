@@ -374,7 +374,7 @@ workflow(
   })
 );
 
-// ===== 3) KJØKKEN-AI AGENT CHAT (v2) =====
+// ===== 3) KJØKKEN-AI AGENT CHAT (v3 — med MatPrat-import til kokebok!) =====
 
 const ChatJobPayload = Schema.Struct({
   jobId: Schema.String,
@@ -392,15 +392,35 @@ const ChatJobPayload = Schema.Struct({
     })
   ),
   recipes: Schema.Array(Schema.Struct({ name: Schema.String, category: Schema.String, ingredients: Schema.String })),
+  books: Schema.optional(Schema.Array(Schema.Struct({ name: Schema.String }))),
   shoppingList: Schema.Array(Schema.String),
   mealPlanSummary: Schema.String,
   modelOrder: Schema.optional(Schema.Array(ModelConfigSchema)),
   outputFile: Schema.String,
 });
 
+const ChatRecipeSaveSchema = Schema.Struct({
+  name: Schema.String,
+  category: Schema.String,
+  source: Schema.String,
+  ingredients: Schema.String,
+  instructions: Schema.String,
+  servings: Schema.String,
+  prepTime: Schema.String,
+  notes: Schema.String,
+  tags: Schema.Array(Schema.String),
+  bookName: Schema.String,
+});
+
 const ChatAgentResultSchema = Schema.Struct({
   reply: Schema.String,
-  recipesToSave: Schema.Array(ParsedRecipeSchema),
+  recipesToSave: Schema.Array(ChatRecipeSaveSchema),
+  matpratToImport: Schema.Array(
+    Schema.Struct({
+      query: Schema.String,
+      bookName: Schema.String,
+    })
+  ),
   shoppingToAdd: Schema.Array(Schema.String),
   pantryToAdd: Schema.Array(
     Schema.Struct({ name: Schema.String, quantity: Schema.Number, unit: Schema.String, category: Schema.String })
@@ -421,6 +441,7 @@ function buildChatBrief(payload: {
   today: string;
   pantry: readonly { name: string; quantity: number; unit: string; expiryDate?: string }[];
   recipes: readonly { name: string; category: string; ingredients: string }[];
+  books?: readonly { name: string }[];
   shoppingList: readonly string[];
   mealPlanSummary: string;
 }): string {
@@ -439,6 +460,10 @@ function buildChatBrief(payload: {
     parts.push("");
   } else {
     parts.push("Brukerens matkammer er tomt for øyeblikket.\n");
+  }
+
+  if (payload.books && payload.books.length > 0) {
+    parts.push(`Brukerens kokebøker: ${payload.books.map((b) => b.name).join(", ")}\n`);
   }
 
   if (payload.recipes.length > 0) {
@@ -477,9 +502,10 @@ function buildChatBrief(payload: {
     "Regler for svaret ditt (norsk bokmål):",
     "- `reply`: Varmt, konkret svar om mat/oppskrifter/kjøleskap. Prioriter råvarer som snart går ut på dato.",
     "- Bruk handlingsfeltene BARE når brukeren ber om det eller det er tydelig ønsket (ellers tomme lister `[]`):",
-    "  - `recipesToSave`: Lagre oppskrift i kokeboka (gyldig `category` fra: " + VALID_RECIPE_CATEGORIES.join(", ") + ").",
+    "  - `matpratToImport`: BRUK DENNE når brukeren ber deg finne/hente en oppskrift fra MatPrat.no (f.eks. 'finn oppskrift på pinnekjøtt fra matprat og legg i Julemat'). Oppgi et presist norsk søkeord i `query` (f.eks. 'pinnekjøtt') og navnet på kokeboken i `bookName` (eller '' hvis ingen bok ble spesifisert). Broen henter da den ekte MatPrat-oppskriften automatisk!",
+    "  - `recipesToSave`: Bruk denne hvis brukeren ber deg lage/lagre en egen oppskrift direkte (ikke fra MatPrat). Sett `bookName` til ønsket kokeboknavn eller ''. Gyldig `category`: " + VALID_RECIPE_CATEGORIES.join(", ") + ".",
     "  - `shoppingToAdd`: Legg manglende varer på handlelisten.",
-    "  - `pantryToAdd`: Legg inn kjøpte varer i matkammeret (gyldig `category` fra: " + VALID_PANTRY_CATEGORIES.join(", ") + ").",
+    "  - `pantryToAdd`: Legg inn kjøpte varer i matkammeret (gyldig `category`: " + VALID_PANTRY_CATEGORIES.join(", ") + ").",
     "  - `pantryToDeduct`: Trekk fra eller fjern brukte ingredienser fra matkammeret.",
     "  - `mealPlanUpdates`: Oppdater ukemenyen (dateKey YYYY-MM-DD).",
     "- `suggestedPrompts`: 2–3 korte oppfølgingsforslag om matlaging."
@@ -490,7 +516,7 @@ function buildChatBrief(payload: {
 
 workflow(
   "kokebok-chat",
-  { version: 2, payload: ChatJobPayload, concurrency: 3 },
+  { version: 3, payload: ChatJobPayload, concurrency: 3 },
   Effect.fn(function* (payload) {
     yield* title(`Kokebok chat ${payload.jobId.slice(0, 8)}`);
     yield* tags(["kokebok", "ai-chat"]);
@@ -501,6 +527,7 @@ workflow(
     let parsed: {
       reply: string;
       recipesToSave: readonly unknown[];
+      matpratToImport: readonly { query: string; bookName: string }[];
       shoppingToAdd: readonly string[];
       pantryToAdd: readonly unknown[];
       pantryToDeduct: readonly unknown[];

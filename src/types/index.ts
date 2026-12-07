@@ -170,13 +170,29 @@ export const DEFAULT_CHEAP_MODEL_QUEUE: CheapModelEntry[] = CHEAP_MODELS_CATALOG
   effort: m.defaultEffort,
 }));
 
+export const ADMIN_EMAIL = 'halvor.thorsenh@gmail.com';
+
 export interface AiConfig {
   ownerUid: string;
   ownerEmail: string;
   allowedEmails: string[];
+  pausedEmails?: string[];
   dailyLimit: number;
   modelQueue?: CheapModelEntry[];
   updatedAt?: unknown;
+}
+
+export interface AiUsageRecord {
+  uid: string;
+  email: string;
+  displayName?: string;
+  todayDate: string;
+  todayCount: number;
+  totalCount: number;
+  blockedCount: number;
+  lastJobType?: string;
+  lastModelUsed?: string;
+  lastUsedAt?: unknown;
 }
 
 export type AiJobStatus = 'pending' | 'processing' | 'completed' | 'failed';
@@ -276,6 +292,7 @@ export type AppRoute =
   | { view: 'planner'; tab?: 'mealplan' | 'shopping' }
   | { view: 'pantry' }
   | { view: 'friends' }
+  | { view: 'admin' }
   | { view: 'settings' };
 
 export const DEFAULT_CATEGORIES: Category[] = [

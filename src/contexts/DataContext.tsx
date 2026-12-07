@@ -5,6 +5,7 @@ import {
   saveMealPlan,
   saveShoppingList,
   saveUserSettings,
+  subscribeAdminUsage,
   subscribeUserData,
   syncPublicProfile,
 } from '../lib/firestore';
@@ -13,6 +14,7 @@ import type {
   AiAgentStatus,
   AiConfig,
   AiJob,
+  AiUsageRecord,
   Category,
   ChatMessage,
   Cookbook,
@@ -26,7 +28,7 @@ import type {
   ShoppingItem,
   UserSettings,
 } from '../types';
-import { DEFAULT_CATEGORIES } from '../types';
+import { ADMIN_EMAIL, DEFAULT_CATEGORIES } from '../types';
 
 export interface ToastMessage {
   id: number;
@@ -52,8 +54,10 @@ interface DataContextValue {
   aiConfig: AiConfig | null;
   aiJobs: AiJob[];
   aiChat: ChatMessage[];
+  aiUsage: AiUsageRecord[];
   hasAiAccess: boolean;
   isAiOwner: boolean;
+  isAiPaused: boolean;
   unreadSocialCount: number;
   toasts: ToastMessage[];
   notify: (text: string, tone?: ToastMessage['tone']) => void;
@@ -92,6 +96,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const [aiConfig, setAiConfig] = useState<AiConfig | null>(null);
   const [aiJobs, setAiJobs] = useState<AiJob[]>([]);
   const [aiChat, setAiChat] = useState<ChatMessage[]>([]);
+  const [aiUsage, setAiUsage] = useState<AiUsageRecord[]>([]);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
@@ -223,17 +228,35 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   }, [aiStatus, nowMs]);
 
   const isAiOwner = useMemo(() => {
-    if (!user || !aiConfig) return false;
+    if (!user) return false;
     const email = user.email?.toLowerCase() || '';
+    if (email === ADMIN_EMAIL) return true;
+    if (!aiConfig) return false;
     return aiConfig.ownerUid === user.uid || (email !== '' && aiConfig.ownerEmail === email);
   }, [user, aiConfig]);
 
+  const isAiPaused = useMemo(() => {
+    if (!user || isAiOwner || !aiConfig) return false;
+    const email = user.email?.toLowerCase() || '';
+    return email !== '' && (aiConfig.pausedEmails || []).includes(email);
+  }, [user, isAiOwner, aiConfig]);
+
   const hasAiAccess = useMemo(() => {
-    if (!user || !aiConfig) return false;
+    if (!user) return false;
     if (isAiOwner) return true;
+    if (!aiConfig || isAiPaused) return false;
     const email = user.email?.toLowerCase() || '';
     return email !== '' && (aiConfig.allowedEmails || []).includes(email);
-  }, [user, aiConfig, isAiOwner]);
+  }, [user, aiConfig, isAiOwner, isAiPaused]);
+
+  // Subscribe to all users' AI usage metrics when signed in as admin
+  useEffect(() => {
+    if (!user || !isAiOwner) {
+      setAiUsage([]);
+      return;
+    }
+    return subscribeAdminUsage(setAiUsage);
+  }, [user, isAiOwner]);
 
   const unreadSocialCount = useMemo(() => {
     const reqs = friendRequests.length;
@@ -262,8 +285,10 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         aiConfig,
         aiJobs,
         aiChat,
+        aiUsage,
         hasAiAccess,
         isAiOwner,
+        isAiPaused,
         unreadSocialCount,
         toasts,
         notify,

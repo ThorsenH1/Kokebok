@@ -89,8 +89,10 @@ describe('T3 Code AI recipe-schema normalizer', () => {
           prepTime: '10',
           notes: '',
           tags: ['rask'],
+          bookName: 'Hverdagsmat',
         },
       ],
+      matpratToImport: [{ query: 'pinnekjøtt', bookName: 'Julemat' }],
       shoppingToAdd: ['- 1 pk ost'],
       pantryToAdd: [],
       pantryToDeduct: [
@@ -102,6 +104,8 @@ describe('T3 Code AI recipe-schema normalizer', () => {
     });
 
     expect(chat.recipesToSave).toHaveLength(1);
+    expect(chat.recipesToSave[0].bookName).toBe('Hverdagsmat');
+    expect(chat.matpratToImport).toEqual([{ query: 'pinnekjøtt', bookName: 'Julemat' }]);
     expect(chat.shoppingToAdd).toEqual(['1 pk ost']);
     expect(chat.mealPlanUpdates).toHaveLength(1);
 
