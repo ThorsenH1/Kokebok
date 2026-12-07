@@ -7,11 +7,14 @@ const NORWEGIAN_FILLER_WORDS = new Set([
   'hjemmelagde',
   'hjemmelagd',
   'bestemors',
+  'oldemors',
   'mormors',
   'farmors',
   'mammas',
   'pappas',
   'familiens',
+  'verdens',
+  'beste',
   'klassisk',
   'klassiske',
   'enkel',
@@ -20,8 +23,15 @@ const NORWEGIAN_FILLER_WORDS = new Set([
   'raske',
   'god',
   'gode',
-  'beste',
+  'digg',
   'deilig',
+  'nydelig',
+  'perfekt',
+  'fantastisk',
+  'super',
+  'skikkelig',
+  'ekte',
+  'favoritt',
   'saftig',
   'spro',
   'sprø',
@@ -31,6 +41,14 @@ const NORWEGIAN_FILLER_WORDS = new Set([
   'norsk',
   'tradisjonell',
   'oppskrift',
+  'forsmak',
+  'bunnen',
+  'bunn',
+  'tilpasset',
+  'ukesmeny',
+  'middag',
+  'lunsj',
+  'frokost',
   'med',
   'og',
   'pa',
@@ -45,8 +63,54 @@ const NORWEGIAN_FILLER_WORDS = new Set([
   'uten',
 ]);
 
+const OCCASION_PREFIXES = [
+  'fredags',
+  'lordags',
+  'sondags',
+  'mandags',
+  'tirsdags',
+  'onsdags',
+  'torsdags',
+  'hverdags',
+  'helge',
+  'jule',
+  'paske',
+  'sommer',
+  'vinter',
+  'host',
+];
+
+const UNREQUESTED_DISH_MISMATCHES = new Set([
+  'vafler',
+  'vaffel',
+  'kake',
+  'ostekake',
+  'burger',
+  'boller',
+  'muffin',
+  'muffins',
+  'sandwich',
+  'brandade',
+  'deig',
+  'snurrer',
+  'rester',
+  'pai',
+  'suppe',
+  'salat',
+]);
+
+const DISH_COMPOUND_SUFFIXES = ['wok', 'pasta', 'pizza', 'suppe', 'gryte', 'salat', 'ramen', 'taco', 'lasagne', 'pai'];
+
+const PROTEIN_CONFLICTS = [
+  ['kylling', ['laks', 'torsk', 'sei', 'fisk', 'reker', 'scampi', 'vongole', 'blaskjell', 'biff', 'storfe', 'svin', 'lam', 'pinnekjott', 'ribbe', 'bacon']],
+  ['biff', ['kylling', 'laks', 'torsk', 'fisk', 'reker', 'vongole']],
+  ['laks', ['kylling', 'biff', 'storfe', 'svin', 'lam', 'ribbe']],
+  ['torsk', ['kylling', 'biff', 'storfe', 'svin', 'lam', 'ribbe']],
+  ['vegetar', ['kylling', 'biff', 'storfe', 'svin', 'lam', 'ribbe', 'bacon', 'laks', 'torsk', 'reker', 'skinke']],
+];
+
 export function extractDishKeywords(text) {
-  return String(text ?? '')
+  const rawWords = String(text ?? '')
     .toLowerCase()
     .replace(/æ/g, 'ae')
     .replace(/ø/g, 'o')
@@ -54,7 +118,27 @@ export function extractDishKeywords(text) {
     .replace(/[^a-z0-9]+/g, ' ')
     .trim()
     .split(/\s+/)
-    .filter((w) => w.length >= 3 && !NORWEGIAN_FILLER_WORDS.has(w));
+    .filter(Boolean);
+
+  const result = [];
+  for (let w of rawWords) {
+    for (const prefix of OCCASION_PREFIXES) {
+      if (w.startsWith(prefix) && w.length - prefix.length >= 4) {
+        w = w.slice(prefix.length);
+        break;
+      }
+    }
+    if (w.length >= 3 && !NORWEGIAN_FILLER_WORDS.has(w)) {
+      result.push(w);
+      for (const suffix of DISH_COMPOUND_SUFFIXES) {
+        if (w.endsWith(suffix) && w.length - suffix.length >= 3) {
+          result.push(suffix);
+          break;
+        }
+      }
+    }
+  }
+  return Array.from(new Set(result));
 }
 
 async function fetchJsonWithTimeout(url, headers = {}) {
@@ -79,32 +163,62 @@ async function fetchJsonWithTimeout(url, headers = {}) {
 
 async function findImageOnMatprat(recipeName) {
   const keywords = extractDishKeywords(recipeName);
-  const queries = [String(recipeName ?? '').trim()];
-  if (keywords.length >= 2) queries.push(keywords.slice(0, 3).join(' '));
-  if (keywords.length >= 1) queries.push(keywords[0]);
+  const keywordSet = new Set(keywords);
+  const queries = [];
+  if (keywords.length >= 3) queries.push(keywords.slice(0, 3).join(' '));
+  // Try all 2-word pairs (e.g. "kylling pasta", "kylling wok") before falling back to a single word
+  for (let i = 0; i < Math.min(keywords.length, 4); i++) {
+    for (let j = i + 1; j < Math.min(keywords.length, 4); j++) {
+      queries.push(`${keywords[i]} ${keywords[j]}`);
+    }
+  }
+  // Single keyword fallback (prefer dish noun at end first)
+  if (keywords.length === 1) {
+    queries.push(keywords[0]);
+  } else if (keywords.length > 1) {
+    queries.push(keywords[keywords.length - 1]);
+    queries.push(keywords[0]);
+  }
 
   const urls = await getMatpratSitemapUrls();
   const seenUrls = new Set();
 
   for (const q of queries) {
     if (!q) continue;
-    const hits = searchMatpratCatalog(urls, q, 4);
+    const hits = searchMatpratCatalog(urls, q, 6);
     for (const hit of hits) {
       if (seenUrls.has(hit.url)) continue;
       seenUrls.add(hit.url);
 
-      // Verify strong dish relevance so we don't attach an unrelated photo
+      // Verify strong dish relevance and reject mismatched spin-offs (e.g. ramenburger, pinnekjottboller, pizzadeig)
       const hitKeywords = extractDishKeywords(hit.title);
-      const overlap = keywords.filter((k) =>
-        hitKeywords.some((hk) => hk === k || hk.includes(k) || k.includes(hk))
+      const hasMismatchSpinoff = hitKeywords.some((hk) => {
+        if (UNREQUESTED_DISH_MISMATCHES.has(hk) && !keywordSet.has(hk)) return true;
+        for (const bad of UNREQUESTED_DISH_MISMATCHES) {
+          if (hk.endsWith(bad) && hk.length > bad.length && !keywordSet.has(hk) && !keywordSet.has(bad)) {
+            return true;
+          }
+        }
+        return false;
+      });
+      if (hasMismatchSpinoff) continue;
+
+      // Reject obvious protein conflicts (e.g. chicken pasta matching clam pasta "vongole")
+      const hasProteinConflict = PROTEIN_CONFLICTS.some(
+        ([wanted, forbidden]) =>
+          keywordSet.has(wanted) &&
+          hitKeywords.some((hk) => forbidden.includes(hk) && !keywordSet.has(hk))
       );
-      if (keywords.length > 0 && overlap.length === 0) continue;
+      if (hasProteinConflict) continue;
+
+      const exactWordOverlap = keywords.filter((k) => hitKeywords.includes(k));
+      if (keywords.length > 0 && exactWordOverlap.length === 0) continue;
 
       try {
         const parsed = await fetchMatpratRecipe(hit.url);
         const img = parsed.images?.[0];
         if (img && img.startsWith('https://')) {
-          return { imageUrl: img, source: 'MatPrat.no' };
+          return { imageUrl: img, source: 'MatPrat.no', matchedTitle: parsed.name };
         }
       } catch {
         // Try next candidate

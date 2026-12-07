@@ -90,14 +90,39 @@ function decodeHtmlEntities(str) {
     .trim();
 }
 
+const SPINOFF_WORDS = new Set([
+  'burger',
+  'boller',
+  'bolle',
+  'vaffel',
+  'vafler',
+  'muffin',
+  'muffins',
+  'sandwich',
+  'brandade',
+  'deig',
+  'snurrer',
+  'rester',
+  'wrap',
+  'wraps',
+  'taco',
+  'saus',
+  'tilbehor',
+  'dressing',
+  'marinade',
+  'krydder',
+]);
+
 /**
- * Searches a list of MatPrat recipe URLs cleanly in memory with Norwegian transliteration.
+ * Searches a list of MatPrat recipe URLs cleanly in memory with Norwegian transliteration,
+ * preferring whole-word dish matches over compound spin-offs (e.g. "ramen" > "ramenburger").
  */
 export function searchMatpratCatalog(urls, query, limit = 15) {
   const normQuery = normalizeNorwegianSearch(query);
   if (!normQuery) return [];
   const terms = normQuery.split(/\s+/).filter(Boolean);
   if (terms.length === 0) return [];
+  const termSet = new Set(terms);
 
   const scored = [];
   for (const url of urls) {
@@ -107,22 +132,43 @@ export function searchMatpratCatalog(urls, query, limit = 15) {
       .filter(Boolean);
     const slugPart = pathParts.slice(1).join(' ');
     const normSlug = normalizeNorwegianSearch(slugPart);
-    const titleSlug = normalizeNorwegianSearch(pathParts[pathParts.length - 1] || '');
+    const rawLastSlug = (pathParts[pathParts.length - 1] || '').replace(/\d+$/, '');
+    const titleSlug = normalizeNorwegianSearch(rawLastSlug);
+    const titleWords = titleSlug.split(/\s+/).filter(Boolean);
 
     let score = 0;
     let matchedTerms = 0;
 
-    if (titleSlug === normQuery) score += 100;
-    else if (titleSlug.startsWith(normQuery)) score += 60;
-    else if (titleSlug.includes(normQuery)) score += 40;
+    if (titleSlug === normQuery) score += 220;
+    else if (titleSlug.startsWith(`${normQuery} `)) score += 110;
+    else if (titleSlug.includes(` ${normQuery} `) || titleSlug.endsWith(` ${normQuery}`)) score += 85;
+    else if (titleSlug.includes(normQuery)) score += 30;
 
     for (const term of terms) {
-      if (titleSlug.includes(term)) {
-        score += 20;
+      if (titleWords.includes(term)) {
+        score += 55;
+        matchedTerms++;
+      } else if (titleSlug.includes(term)) {
+        // Compound/substring match (e.g. "ramenburger" for "ramen") gets lower priority than exact word
+        score += 18;
         matchedTerms++;
       } else if (normSlug.includes(term)) {
         score += 8;
         matchedTerms++;
+      }
+    }
+
+    // Penalize derivative/spin-off titles unless the user explicitly asked for that spin-off word
+    for (const w of titleWords) {
+      if (SPINOFF_WORDS.has(w) && !termSet.has(w)) {
+        score -= 45;
+      } else {
+        for (const sp of SPINOFF_WORDS) {
+          if (w !== sp && w.endsWith(sp) && !termSet.has(w) && !termSet.has(sp)) {
+            score -= 45;
+            break;
+          }
+        }
       }
     }
 

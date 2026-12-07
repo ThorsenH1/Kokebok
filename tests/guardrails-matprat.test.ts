@@ -133,11 +133,29 @@ describe('MatPrat.no search and recipe parser', () => {
     expect(parseIsoDurationMinutes('PT1H15M')).toBe('75');
   });
 
-  it('extracts core Norwegian dish keywords while ignoring filler adjectives', () => {
+  it('extracts core Norwegian dish keywords while ignoring filler adjectives and occasion prefixes', () => {
     expect(extractDishKeywords('Bestemors hjemmelagde kjøttkaker i brun saus')).toEqual([
       'kjottkaker',
       'brun',
       'saus',
     ]);
+    expect(extractDishKeywords('Verdens beste ramen')).toEqual(['ramen']);
+    expect(extractDishKeywords('Pinnekjøtt-forsmak')).toEqual(['pinnekjott']);
+    expect(extractDishKeywords('Fredagspizza fra bunnen')).toEqual(['pizza']);
+  });
+
+  it('ranks whole-word dish matches above compound spin-offs like ramenburger or pinnekjottboller', () => {
+    const sampleUrls = [
+      'https://www.matprat.no/oppskrifter/kos/ramenburger/',
+      'https://www.matprat.no/oppskrifter/kos/ramen-med-udon-nudler/',
+      'https://www.matprat.no/oppskrifter/kos/pinnekjottboller/',
+      'https://www.matprat.no/oppskrifter/tradisjon/pinnekjott/',
+    ];
+
+    const ramenHits = searchMatpratCatalog(sampleUrls, 'ramen', 2);
+    expect(ramenHits[0].title).toBe('Ramen med udon nudler');
+
+    const pinneHits = searchMatpratCatalog(sampleUrls, 'pinnekjøtt', 2);
+    expect(pinneHits[0].title).toBe('Pinnekjott');
   });
 });
