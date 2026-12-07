@@ -1,8 +1,11 @@
 import {
   addDoc,
+  arrayRemove,
+  arrayUnion,
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   limit,
   onSnapshot,
@@ -28,6 +31,8 @@ import type {
   CookbookInput,
   Friend,
   FriendRequest,
+  Household,
+  HouseholdMember,
   MealPlan,
   PantryItem,
   PublicProfile,
@@ -230,6 +235,157 @@ export async function saveFavorites(uid: string, favoriteIds: string[]): Promise
     doc(db, 'users', uid, 'settings', 'favorites'),
     { data: Array.from(new Set(favoriteIds)), updatedAt: serverTimestamp() },
     { merge: true }
+  );
+}
+
+// ===== Shared Household (Partner-synced Meal Plan & Shopping List) =====
+function generateInviteCode(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 6; i++) {
+    code += alphabet[Math.floor(Math.random() * alphabet.length)];
+  }
+  return code;
+}
+
+export async function createHousehold(input: {
+  owner: HouseholdMember;
+  name: string;
+  initialMealPlan: MealPlan;
+  initialShoppingList: ShoppingItem[];
+}): Promise<Household> {
+  const inviteCode = generateInviteCode();
+  const householdRef = doc(collection(db, 'households'));
+  const cleanList = normalizeShoppingList(input.initialShoppingList);
+
+  const data: Omit<Household, 'id'> = {
+    name: input.name.trim() || 'Vår husstand',
+    inviteCode,
+    ownerUid: input.owner.uid,
+    memberUids: [input.owner.uid],
+    members: [input.owner],
+    mealPlan: input.initialMealPlan || {},
+    shoppingList: cleanList,
+  };
+
+  await setDoc(householdRef, {
+    ...data,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  await setDoc(doc(db, 'householdInvites', inviteCode), {
+    householdId: householdRef.id,
+    householdName: data.name,
+    ownerUid: input.owner.uid,
+    createdAt: serverTimestamp(),
+  });
+
+  await setDoc(
+    doc(db, 'users', input.owner.uid, 'settings', 'user-settings'),
+    { householdId: householdRef.id, updatedAt: serverTimestamp() },
+    { merge: true }
+  );
+
+  return { id: householdRef.id, ...data };
+}
+
+export async function joinHouseholdByCode(
+  codeRaw: string,
+  member: HouseholdMember
+): Promise<string> {
+  const code = codeRaw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (code.length < 4) {
+    throw new Error('Ugyldig invitasjonskode');
+  }
+
+  const inviteSnap = await getDoc(doc(db, 'householdInvites', code));
+  if (!inviteSnap.exists()) {
+    throw new Error('Fant ingen husstand med den koden. Sjekk koden og prøv igjen.');
+  }
+
+  const householdId = String(inviteSnap.data()?.householdId || '');
+  if (!householdId) {
+    throw new Error('Invitasjonskoden er utløpt.');
+  }
+
+  await updateDoc(doc(db, 'households', householdId), {
+    memberUids: arrayUnion(member.uid),
+    members: arrayUnion({
+      uid: member.uid,
+      email: member.email.toLowerCase(),
+      displayName: member.displayName || member.email,
+    }),
+    updatedAt: serverTimestamp(),
+  });
+
+  await setDoc(
+    doc(db, 'users', member.uid, 'settings', 'user-settings'),
+    { householdId, updatedAt: serverTimestamp() },
+    { merge: true }
+  );
+
+  return householdId;
+}
+
+export async function leaveHousehold(uid: string, household: Household): Promise<void> {
+  const remainingMembers = (household.members || []).filter((m) => m.uid !== uid);
+  await updateDoc(doc(db, 'households', household.id), {
+    memberUids: arrayRemove(uid),
+    members: remainingMembers,
+    updatedAt: serverTimestamp(),
+  });
+
+  await setDoc(
+    doc(db, 'users', uid, 'settings', 'user-settings'),
+    { householdId: null, updatedAt: serverTimestamp() },
+    { merge: true }
+  );
+}
+
+export async function saveHouseholdMealPlan(householdId: string, mealPlan: MealPlan): Promise<void> {
+  await updateDoc(doc(db, 'households', householdId), {
+    mealPlan,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function saveHouseholdShoppingList(
+  householdId: string,
+  list: ShoppingItem[]
+): Promise<void> {
+  await updateDoc(doc(db, 'households', householdId), {
+    shoppingList: normalizeShoppingList(list),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export function subscribeHousehold(
+  householdId: string,
+  onChange: (household: Household | null) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'households', householdId),
+    (snap) => {
+      if (!snap.exists()) {
+        onChange(null);
+        return;
+      }
+      const d = snap.data() as Record<string, unknown>;
+      onChange({
+        id: snap.id,
+        name: String(d.name ?? 'Vår husstand'),
+        inviteCode: String(d.inviteCode ?? ''),
+        ownerUid: String(d.ownerUid ?? ''),
+        memberUids: Array.isArray(d.memberUids) ? d.memberUids.map(String) : [],
+        members: Array.isArray(d.members) ? (d.members as HouseholdMember[]) : [],
+        mealPlan: (d.mealPlan as MealPlan) || {},
+        shoppingList: normalizeShoppingList(d.shoppingList),
+        createdAt: d.createdAt,
+        updatedAt: d.updatedAt,
+      });
+    },
+    () => onChange(null)
   );
 }
 
@@ -667,6 +823,7 @@ export function subscribeUserData(uid: string, cb: SubscriptionCallbacks): () =>
             fontSize:
               data.fontSize === 'small' || data.fontSize === 'large' ? data.fontSize : 'normal',
             profilePublic: data.profilePublic !== false,
+            householdId: data.householdId ? String(data.householdId) : null,
           });
         } else if (d.id === 'mealPlan') {
           cb.onMealPlan((data.data as MealPlan) || {});

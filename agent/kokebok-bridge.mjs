@@ -125,13 +125,27 @@ async function main() {
   const statusRef = db.collection('system').doc('aiAgentStatus');
   const configRef = db.collection('system').doc('aiConfig');
 
+  async function getConfiguredPrimaryModelLabel() {
+    try {
+      const cfgSnap = await configRef.get();
+      const cfg = cfgSnap.exists ? cfgSnap.data() || {} : {};
+      const queue = resolveSafeModelQueue(cfg.modelQueue);
+      if (queue[0]) return `${queue[0].instanceId}/${queue[0].model}`;
+    } catch {
+      // Fallback to default #1 cheap model
+    }
+    return 'claudeAgent/claude-haiku-5-5';
+  }
+
   async function publishStatus(online, extra = {}) {
     try {
+      const activeModel = extra.activeModel || (await getConfiguredPrimaryModelLabel());
       await statusRef.set(
         {
           online,
-          agentName: 'T3 Code Lokal Agent (Kun billigmodeller + MatPrat)',
-          version: '6.2.0',
+          agentName: 'T3 Code Lokal Agent (Haiku -> Luna -> nødløsninger)',
+          version: '6.3.0',
+          activeModel,
           lastSeen: admin.firestore.FieldValue.serverTimestamp(),
           ...extra,
         },
@@ -317,8 +331,31 @@ async function main() {
     return count;
   }
 
+  async function getUserHouseholdId(uid) {
+    try {
+      const snap = await db.collection('users').doc(uid).collection('settings').doc('user-settings').get();
+      return snap.exists && snap.data()?.householdId ? String(snap.data().householdId) : null;
+    } catch {
+      return null;
+    }
+  }
+
   async function appendToShoppingList(uid, missingLines) {
     if (!missingLines || missingLines.length === 0) return 0;
+    const householdId = await getUserHouseholdId(uid);
+
+    if (householdId) {
+      const hhRef = db.collection('households').doc(householdId);
+      const hhSnap = await hhRef.get();
+      if (hhSnap.exists) {
+        const { items, addedCount } = mergeShoppingItems(hhSnap.data()?.shoppingList, missingLines);
+        if (addedCount > 0) {
+          await hhRef.set({ shoppingList: items, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+        }
+        return addedCount;
+      }
+    }
+
     const listRef = db.collection('users').doc(uid).collection('settings').doc('shoppingList');
     const snap = await listRef.get();
     const existingData = snap.exists ? snap.data()?.data : [];
@@ -363,6 +400,25 @@ async function main() {
 
   async function applyMealPlanUpdates(uid, updates) {
     if (!updates || updates.length === 0) return 0;
+    const householdId = await getUserHouseholdId(uid);
+
+    if (householdId) {
+      const hhRef = db.collection('households').doc(householdId);
+      const hhSnap = await hhRef.get();
+      if (hhSnap.exists) {
+        const current = hhSnap.data()?.mealPlan || {};
+        const next = { ...current };
+        for (const u of updates) {
+          next[u.dateKey] = {
+            name: u.mealName,
+            ...(u.ingredients ? { ingredients: u.ingredients } : {}),
+          };
+        }
+        await hhRef.set({ mealPlan: next, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+        return updates.length;
+      }
+    }
+
     const ref = db.collection('users').doc(uid).collection('settings').doc('mealPlan');
     const snap = await ref.get();
     const current = (snap.exists ? snap.data()?.data : null) || {};

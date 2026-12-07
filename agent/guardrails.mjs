@@ -22,15 +22,6 @@ export const ALLOWED_CHEAP_MODELS = [
     defaultEffort: 'medium',
   },
   {
-    id: 'hydrogen',
-    label: 'Gemini 4 Hydrogen',
-    providerLabel: 'Google Antigravity',
-    instanceId: 'antigravity',
-    model: 'gemini-4-hydrogen',
-    optionKey: 'thought_level',
-    defaultEffort: 'low',
-  },
-  {
     id: 'terra',
     label: 'Codex GPT-6.1 Terra',
     providerLabel: 'Codex / OpenAI',
@@ -41,11 +32,20 @@ export const ALLOWED_CHEAP_MODELS = [
   },
   {
     id: 'copilot',
-    label: 'GitHub Copilot (reserve)',
+    label: 'GitHub Copilot (nødreserve)',
     providerLabel: 'GitHub Copilot',
     instanceId: 'acpRegistry_github_copilot',
     model: 'default',
     optionKey: null,
+    defaultEffort: 'low',
+  },
+  {
+    id: 'hydrogen',
+    label: 'Gemini 4 Hydrogen (siste nødløsning)',
+    providerLabel: 'Google Antigravity',
+    instanceId: 'antigravity',
+    model: 'gemini-4-hydrogen',
+    optionKey: 'thought_level',
     defaultEffort: 'low',
   },
 ];

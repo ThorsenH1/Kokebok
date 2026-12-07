@@ -8,6 +8,15 @@ import {
 } from '../agent/matprat.mjs';
 
 describe('cheap-only model allowlist and anti-abuse guardrails', () => {
+  it('defaults to Haiku -> Luna -> Terra -> Copilot -> Hydrogen (Antigravity last)', () => {
+    const def = resolveSafeModelQueue(undefined);
+    expect(def.map((m) => m.id)).toEqual(['haiku', 'luna', 'terra', 'copilot', 'hydrogen']);
+    expect(def[0].model).toBe('claude-haiku-5-5');
+    expect(def[0].effort).toBe('medium');
+    expect(def[1].model).toBe('gpt-6-luna');
+    expect(def[1].effort).toBe('medium');
+  });
+
   it('only allows whitelisted cheap models and clamps effort to low/medium', () => {
     const queue = resolveSafeModelQueue([
       { id: 'opus', enabled: true, effort: 'high' },

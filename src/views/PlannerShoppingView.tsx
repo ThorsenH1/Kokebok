@@ -12,6 +12,7 @@ import { useData } from '../contexts/DataContext';
 import { getWeekDays } from '../lib/dates';
 import { extractIngredientLines } from '../lib/ingredients';
 import { Modal } from '../components/Modal';
+import { HouseholdSyncCard } from '../components/HouseholdSyncCard';
 import type { AppRoute } from '../types';
 
 interface PlannerShoppingViewProps {
@@ -191,6 +192,8 @@ export function PlannerShoppingView({
           </button>
         </div>
       </header>
+
+      <HouseholdSyncCard />
 
       {tab === 'mealplan' ? (
         <div className="stack">

@@ -75,10 +75,30 @@ export interface PantryItem {
   updatedAt?: unknown;
 }
 
+export interface HouseholdMember {
+  uid: string;
+  email: string;
+  displayName: string;
+}
+
+export interface Household {
+  id: string;
+  name: string;
+  inviteCode: string;
+  ownerUid: string;
+  memberUids: string[];
+  members: HouseholdMember[];
+  mealPlan: MealPlan;
+  shoppingList: ShoppingItem[];
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface UserSettings {
   darkMode: boolean;
   fontSize: 'small' | 'normal' | 'large';
   profilePublic: boolean;
+  householdId?: string | null;
 }
 
 export interface PublicProfile {
@@ -157,11 +177,11 @@ export const CHEAP_MODELS_CATALOG: ReadonlyArray<{
   defaultEffort: 'low' | 'medium';
   hasEffort: boolean;
 }> = [
-  { id: 'haiku', label: 'Claude Haiku 5.5', provider: 'Claude', defaultEffort: 'medium', hasEffort: true },
-  { id: 'luna', label: 'Codex GPT-6 Luna', provider: 'Codex / OpenAI', defaultEffort: 'medium', hasEffort: true },
-  { id: 'hydrogen', label: 'Gemini 4 Hydrogen', provider: 'Google Antigravity', defaultEffort: 'low', hasEffort: true },
-  { id: 'terra', label: 'Codex GPT-6.1 Terra', provider: 'Codex / OpenAI', defaultEffort: 'low', hasEffort: true },
-  { id: 'copilot', label: 'GitHub Copilot', provider: 'GitHub Copilot', defaultEffort: 'low', hasEffort: false },
+  { id: 'haiku', label: 'Claude Haiku 5.5', provider: 'Claude (standard #1)', defaultEffort: 'medium', hasEffort: true },
+  { id: 'luna', label: 'Codex GPT-6 Luna', provider: 'Codex / OpenAI (standard #2)', defaultEffort: 'medium', hasEffort: true },
+  { id: 'terra', label: 'Codex GPT-6.1 Terra', provider: 'Codex / OpenAI (nødløsning)', defaultEffort: 'low', hasEffort: true },
+  { id: 'copilot', label: 'GitHub Copilot', provider: 'GitHub Copilot (nødløsning)', defaultEffort: 'low', hasEffort: false },
+  { id: 'hydrogen', label: 'Gemini 4 Hydrogen', provider: 'Google Antigravity (siste nødløsning)', defaultEffort: 'low', hasEffort: true },
 ];
 
 export const DEFAULT_CHEAP_MODEL_QUEUE: CheapModelEntry[] = CHEAP_MODELS_CATALOG.map((m) => ({

@@ -15,6 +15,7 @@ import {
   saveRecipe,
   sendFriendRequest,
 } from '../lib/firestore';
+import { HouseholdSyncCard } from '../components/HouseholdSyncCard';
 import type { AppRoute, SharedCookbook, SharedRecipe } from '../types';
 
 interface FriendsViewProps {
@@ -126,6 +127,9 @@ export function FriendsView({ onNavigate }: FriendsViewProps) {
           <p className="page-subtitle">Del oppskrifter og hele familiekokebøker direkte med andre brukere</p>
         </div>
       </header>
+
+      {/* Shared Household with Partner */}
+      <HouseholdSyncCard />
 
       {/* Add Friend */}
       <form onSubmit={handleAddFriend} className="card card-pad stack-sm">

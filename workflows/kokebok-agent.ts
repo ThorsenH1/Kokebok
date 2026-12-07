@@ -25,9 +25,9 @@ interface CheapModelSpec {
 const TILLATTE_BILLIGMODELLER: readonly CheapModelSpec[] = [
   { id: "haiku", instanceId: "claudeAgent", model: "claude-haiku-5-5", optionKey: "effort", defaultEffort: "medium" },
   { id: "luna", instanceId: "codex", model: "gpt-6-luna", optionKey: "reasoningEffort", defaultEffort: "medium" },
-  { id: "hydrogen", instanceId: "antigravity", model: "gemini-4-hydrogen", optionKey: "thought_level", defaultEffort: "low" },
   { id: "terra", instanceId: "codex", model: "gpt-6.1-terra", optionKey: "reasoningEffort", defaultEffort: "low" },
   { id: "copilot", instanceId: "acpRegistry_github_copilot", model: "default", optionKey: null, defaultEffort: "low" },
+  { id: "hydrogen", instanceId: "antigravity", model: "gemini-4-hydrogen", optionKey: "thought_level", defaultEffort: "low" },
 ];
 
 const SPEC_BY_ID = new Map(TILLATTE_BILLIGMODELLER.map((m) => [m.id, m]));

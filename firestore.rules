@@ -116,6 +116,34 @@ service cloud.firestore {
       );
     }
 
+    // ===== SHARED HOUSEHOLD (SYNCED MEAL PLAN & SHOPPING LIST WITH PARTNER) =====
+    match /householdInvites/{code} {
+      allow get: if isAuth();
+      allow list: if false;
+      allow create: if isAuth() && request.resource.data.ownerUid == request.auth.uid;
+      allow delete: if isAuth() && resource.data.ownerUid == request.auth.uid;
+      allow update: if false;
+    }
+
+    match /households/{householdId} {
+      allow create: if isAuth()
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.auth.uid in request.resource.data.memberUids;
+      allow read: if isAuth() && (request.auth.uid in resource.data.memberUids);
+      allow update: if isAuth() && (
+        (request.auth.uid in resource.data.memberUids)
+        || (
+          // Partner joining via exact invite code can only append themselves
+          request.auth.uid in request.resource.data.memberUids
+          && request.resource.data.memberUids.hasAll(resource.data.memberUids)
+          && request.resource.data.memberUids.size() == resource.data.memberUids.size() + 1
+          && request.resource.data.inviteCode == resource.data.inviteCode
+          && request.resource.data.ownerUid == resource.data.ownerUid
+        )
+      );
+      allow delete: if isAuth() && resource.data.ownerUid == request.auth.uid;
+    }
+
     // ===== LOCAL T3 CODE AI AGENT SYSTEM =====
     match /system/aiAgentStatus {
       allow read: if isAuth();

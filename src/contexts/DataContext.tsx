@@ -1,11 +1,17 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { useAuth } from './AuthContext';
 import {
+  createHousehold,
+  joinHouseholdByCode,
+  leaveHousehold,
   saveFavorites,
+  saveHouseholdMealPlan,
+  saveHouseholdShoppingList,
   saveMealPlan,
   saveShoppingList,
   saveUserSettings,
   subscribeAdminUsage,
+  subscribeHousehold,
   subscribeUserData,
   syncPublicProfile,
 } from '../lib/firestore';
@@ -20,6 +26,7 @@ import type {
   Cookbook,
   Friend,
   FriendRequest,
+  Household,
   MealPlan,
   PantryItem,
   Recipe,
@@ -42,6 +49,7 @@ interface DataContextValue {
   categories: Category[];
   pantryItems: PantryItem[];
   settings: UserSettings;
+  household: Household | null;
   mealPlan: MealPlan;
   shoppingList: ShoppingItem[];
   favorites: string[];
@@ -67,12 +75,16 @@ interface DataContextValue {
   updateMealPlan: (next: MealPlan) => Promise<void>;
   updateShoppingList: (next: ShoppingItem[]) => Promise<void>;
   addItemsToShoppingList: (lines: string[]) => Promise<number>;
+  createPartnerHousehold: (name: string) => Promise<Household | null>;
+  joinPartnerHousehold: (code: string) => Promise<void>;
+  leavePartnerHousehold: () => Promise<void>;
 }
 
 const DEFAULT_SETTINGS: UserSettings = {
   darkMode: false,
   fontSize: 'normal',
   profilePublic: true,
+  householdId: null,
 };
 
 const DataContext = createContext<DataContextValue | null>(null);
@@ -85,8 +97,9 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const [categories, setCategories] = useState<Category[]>(DEFAULT_CATEGORIES);
   const [pantryItems, setPantryItems] = useState<PantryItem[]>([]);
   const [settings, setSettings] = useState<UserSettings>(DEFAULT_SETTINGS);
-  const [mealPlan, setMealPlan] = useState<MealPlan>({});
-  const [shoppingList, setShoppingList] = useState<ShoppingItem[]>([]);
+  const [household, setHousehold] = useState<Household | null>(null);
+  const [personalMealPlan, setPersonalMealPlan] = useState<MealPlan>({});
+  const [personalShoppingList, setPersonalShoppingList] = useState<ShoppingItem[]>([]);
   const [favorites, setFavorites] = useState<string[]>([]);
   const [friends, setFriends] = useState<Friend[]>([]);
   const [friendRequests, setFriendRequests] = useState<FriendRequest[]>([]);
@@ -119,8 +132,9 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       setCategories(DEFAULT_CATEGORIES);
       setPantryItems([]);
       setSettings(DEFAULT_SETTINGS);
-      setMealPlan({});
-      setShoppingList([]);
+      setHousehold(null);
+      setPersonalMealPlan({});
+      setPersonalShoppingList([]);
       setFavorites([]);
       setFriends([]);
       setFriendRequests([]);
@@ -139,8 +153,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       onCategories: setCategories,
       onPantry: setPantryItems,
       onSettings: (saved) => setSettings((prev) => ({ ...prev, ...saved })),
-      onMealPlan: setMealPlan,
-      onShoppingList: setShoppingList,
+      onMealPlan: setPersonalMealPlan,
+      onShoppingList: setPersonalShoppingList,
       onFavorites: setFavorites,
       onFriends: setFriends,
       onFriendRequests: setFriendRequests,
@@ -190,16 +204,72 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  // Subscribe to shared household when user belongs to one
+  useEffect(() => {
+    if (!user || !settings.householdId) {
+      setHousehold(null);
+      return;
+    }
+    return subscribeHousehold(settings.householdId, setHousehold);
+  }, [user, settings.householdId]);
+
+  const mealPlan = household ? household.mealPlan : personalMealPlan;
+  const shoppingList = household ? household.shoppingList : personalShoppingList;
+
   const updateMealPlan = async (next: MealPlan) => {
     if (!user) return;
-    setMealPlan(next);
-    await saveMealPlan(user.uid, next);
+    if (household) {
+      await saveHouseholdMealPlan(household.id, next);
+    } else {
+      setPersonalMealPlan(next);
+      await saveMealPlan(user.uid, next);
+    }
   };
 
   const updateShoppingList = async (next: ShoppingItem[]) => {
     if (!user) return;
-    setShoppingList(next);
-    await saveShoppingList(user.uid, next);
+    if (household) {
+      await saveHouseholdShoppingList(household.id, next);
+    } else {
+      setPersonalShoppingList(next);
+      await saveShoppingList(user.uid, next);
+    }
+  };
+
+  const createPartnerHousehold = async (name: string): Promise<Household | null> => {
+    if (!user?.email) return null;
+    const created = await createHousehold({
+      owner: {
+        uid: user.uid,
+        email: user.email.toLowerCase(),
+        displayName: user.displayName || user.email,
+      },
+      name,
+      initialMealPlan: personalMealPlan,
+      initialShoppingList: personalShoppingList,
+    });
+    setSettings((prev) => ({ ...prev, householdId: created.id }));
+    notify(`Opprettet felles husstand «${created.name}» (kode: ${created.inviteCode})`, 'success');
+    return created;
+  };
+
+  const joinPartnerHousehold = async (code: string) => {
+    if (!user?.email) return;
+    const id = await joinHouseholdByCode(code, {
+      uid: user.uid,
+      email: user.email.toLowerCase(),
+      displayName: user.displayName || user.email,
+    });
+    setSettings((prev) => ({ ...prev, householdId: id }));
+    notify('Koblet til felles husstand! Ukemeny og handleliste er nå synkronisert.', 'success');
+  };
+
+  const leavePartnerHousehold = async () => {
+    if (!user || !household) return;
+    await leaveHousehold(user.uid, household);
+    setSettings((prev) => ({ ...prev, householdId: null }));
+    setHousehold(null);
+    notify('Forlot felles husstand — bruker nå din egen ukemeny og handleliste', 'info');
   };
 
   const addItemsToShoppingList = async (lines: string[]): Promise<number> => {
@@ -273,6 +343,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         categories,
         pantryItems,
         settings,
+        household,
         mealPlan,
         shoppingList,
         favorites,
@@ -298,6 +369,9 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         updateMealPlan,
         updateShoppingList,
         addItemsToShoppingList,
+        createPartnerHousehold,
+        joinPartnerHousehold,
+        leavePartnerHousehold,
       }}
     >
       {children}
