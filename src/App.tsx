@@ -29,7 +29,7 @@ const DEFAULT_CHAT_WIDTH = 365;
 function getInitialChatWidth(): number {
   try {
     const saved = Number(localStorage.getItem(CHAT_WIDTH_KEY));
-    if (Number.isFinite(saved) && saved >= 300 && saved <= 660) return saved;
+    if (Number.isFinite(saved) && saved >= 270 && saved <= 660) return saved;
   } catch {
     // Ignore storage errors
   }
@@ -64,7 +64,7 @@ function AuthenticatedApp() {
   }, []);
 
   const handleResizeChat = useCallback((nextWidth: number) => {
-    const clamped = Math.round(Math.min(660, Math.max(300, nextWidth)));
+    const clamped = Math.round(Math.min(660, Math.max(270, nextWidth)));
     setChatWidth(clamped);
     try {
       localStorage.setItem(CHAT_WIDTH_KEY, String(clamped));

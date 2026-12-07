@@ -278,7 +278,7 @@ img {
   display: none;
 }
 
-@media (min-width: 860px) {
+@media (min-width: 768px) {
   .sidebar {
     position: sticky;
     top: 0;
@@ -422,7 +422,7 @@ img {
   border-bottom: 1px solid var(--border);
 }
 
-@media (min-width: 860px) {
+@media (min-width: 768px) {
   .mobile-header {
     display: none;
   }
@@ -449,7 +449,19 @@ img {
   padding: 1.25rem 1rem calc(var(--bottom-nav-height) + 1.75rem);
 }
 
-@media (min-width: 860px) {
+@media (max-width: 767px) {
+  .app-shell.chat-docked .page-container {
+    padding-bottom: calc(54dvh + 2rem);
+  }
+}
+
+@media (min-width: 768px) {
+  .page-container {
+    padding: 1.75rem 1.75rem 3rem;
+  }
+}
+
+@media (min-width: 1120px) {
   .page-container {
     padding: 2rem 2.25rem 3rem;
   }
@@ -471,7 +483,7 @@ img {
   align-items: center;
 }
 
-@media (min-width: 860px) {
+@media (min-width: 768px) {
   .bottom-nav {
     display: none;
   }
@@ -1572,15 +1584,13 @@ img {
   box-shadow: var(--shadow-md);
 }
 
-@media (min-width: 860px) {
+@media (min-width: 768px) {
   .floating-timer {
     left: auto;
     bottom: 1.5rem;
     right: 5.5rem;
   }
-}
 
-@media (min-width: 1024px) {
   .app-shell.chat-docked .floating-timer {
     right: calc(var(--ai-dock-width, 365px) + 1.5rem);
   }
@@ -1597,7 +1607,7 @@ img {
   max-width: 360px;
 }
 
-@media (min-width: 1024px) {
+@media (min-width: 768px) {
   .app-shell.chat-docked .toast-stack {
     right: calc(var(--ai-dock-width, 365px) + 1rem);
   }
@@ -1739,11 +1749,13 @@ img {
   padding: 0.75rem;
 }
 
-/* ===== Docked Right AI Chat + Adaptive Compact Rail (Zero Overlap) ===== */
-@media (min-width: 1024px) and (max-width: 1399px) {
+/* ===== Docked Right AI Chat (iPad & Desktop) + Draggable Bottom Sheet (Phone) ===== */
+/* Compact left nav rail on iPad Portrait (always) & iPad Landscape/Laptop (when chat open) */
+@media (min-width: 768px) and (max-width: 1023px),
+       (min-width: 1024px) and (max-width: 1399px) {
   .sidebar.compact {
-    width: 78px;
-    padding: 1rem 0.5rem;
+    width: 76px;
+    padding: 1rem 0.45rem;
     align-items: center;
   }
 
@@ -1767,7 +1779,7 @@ img {
     flex-direction: column;
     justify-content: center;
     gap: 0.22rem;
-    padding: 0.52rem 0.25rem;
+    padding: 0.5rem 0.2rem;
     font-size: 0.68rem;
     text-align: center;
     position: relative;
@@ -1776,7 +1788,7 @@ img {
   .sidebar.compact .nav-badge {
     position: absolute;
     top: 3px;
-    right: 6px;
+    right: 5px;
     margin-left: 0;
     min-width: 16px;
     height: 16px;
@@ -1784,26 +1796,100 @@ img {
   }
 }
 
+/* iPad Portrait (768-1023px): sleek compact rail even when chat is closed for wide recipe canvas */
+@media (min-width: 768px) and (max-width: 960px) {
+  .sidebar {
+    width: 76px;
+    padding: 1rem 0.45rem;
+    align-items: center;
+  }
+
+  .sidebar .sidebar-brand {
+    justify-content: center;
+    padding: 0.25rem;
+  }
+
+  .sidebar .sidebar-brand-title,
+  .sidebar .sidebar-hide-compact {
+    display: none;
+  }
+
+  .sidebar .sidebar-nav,
+  .sidebar .sidebar-footer {
+    width: 100%;
+    align-items: center;
+  }
+
+  .sidebar .nav-item {
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.22rem;
+    padding: 0.5rem 0.2rem;
+    font-size: 0.68rem;
+    text-align: center;
+    position: relative;
+  }
+}
+
+/* Mobile (< 768px): Draggable Bottom Sheet (half-screen default so you still see your recipe!) */
 .ai-dock {
   position: fixed;
-  top: 0;
+  left: 0;
   right: 0;
-  left: auto;
   bottom: 0;
-  width: min(370px, 92vw);
+  top: auto;
+  width: 100%;
+  height: 52dvh;
+  max-height: 88dvh;
   z-index: 55;
   display: flex;
   flex-direction: column;
   background: var(--surface);
-  border-left: 1px solid var(--border);
-  box-shadow: var(--shadow-lg);
+  border-top: 1px solid var(--border-strong);
+  border-radius: 20px 20px 0 0;
+  box-shadow: 0 -10px 34px rgba(15, 24, 20, 0.2);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  transition: height 0.22s cubic-bezier(0.22, 1, 0.36, 1), transform 0.16s ease;
+}
+
+.ai-dock.sheet-full {
+  height: 86dvh;
+}
+
+.ai-sheet-handle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem 0 0.2rem;
+  cursor: grab;
+  touch-action: none;
+  flex-shrink: 0;
+}
+
+.ai-sheet-pill {
+  width: 42px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border-strong);
+}
+
+.ai-sheet-toggle-btn {
+  display: inline-flex;
+}
+
+.ai-dock-textarea {
+  flex: 1;
+  min-height: 40px;
+  max-height: 110px;
+  font-size: 16px;
+  padding: 0.5rem 0.65rem;
 }
 
 .ai-dock-mobile-backdrop {
   position: fixed;
   inset: 0;
   z-index: 50;
-  background: rgba(15, 20, 17, 0.45);
+  background: rgba(15, 20, 17, 0.36);
   backdrop-filter: blur(2px);
 }
 
@@ -1811,19 +1897,36 @@ img {
   display: none;
 }
 
-@media (min-width: 1024px) {
-  .ai-dock {
+/* iPad Portrait, iPad Landscape & Desktop (>= 768px): Integrated non-overlapping right dock */
+@media (min-width: 768px) {
+  .ai-dock,
+  .ai-dock.sheet-full {
     position: sticky;
     top: 0;
+    left: auto;
     right: auto;
+    bottom: auto;
     height: 100dvh;
-    width: var(--ai-dock-width, 365px);
-    min-width: 300px;
-    max-width: 660px;
+    max-height: 100dvh;
+    width: clamp(270px, var(--ai-dock-width, 320px), 440px);
     flex-shrink: 0;
     z-index: 20;
+    border-top: none;
+    border-left: 1px solid var(--border);
+    border-radius: 0;
     box-shadow: none;
-    background: var(--surface);
+    padding-bottom: 0;
+    transition: none;
+  }
+
+  .ai-sheet-handle,
+  .ai-sheet-toggle-btn,
+  .ai-dock-mobile-backdrop {
+    display: none;
+  }
+
+  .ai-dock-textarea {
+    font-size: 0.88rem;
   }
 
   .ai-dock-resizer {
@@ -1831,10 +1934,10 @@ img {
     align-items: center;
     justify-content: center;
     position: absolute;
-    left: -5px;
+    left: -6px;
     top: 0;
     bottom: 0;
-    width: 10px;
+    width: 12px;
     cursor: col-resize;
     z-index: 30;
     touch-action: none;
@@ -1845,7 +1948,7 @@ img {
     position: absolute;
     top: 0;
     bottom: 0;
-    left: 4px;
+    left: 5px;
     width: 2px;
     background: transparent;
     transition: background 0.15s ease;
@@ -1872,9 +1975,12 @@ img {
     background: var(--accent);
     height: 60px;
   }
+}
 
-  .ai-dock-mobile-backdrop {
-    display: none;
+@media (min-width: 1024px) {
+  .ai-dock,
+  .ai-dock.sheet-full {
+    width: clamp(300px, var(--ai-dock-width, 365px), 660px);
   }
 }
 
@@ -1980,7 +2086,7 @@ img {
   box-shadow: 0 14px 30px rgba(23, 59, 50, 0.42);
 }
 
-@media (min-width: 860px) {
+@media (min-width: 768px) {
   .ai-launcher-circle {
     right: 1.35rem;
     left: auto;

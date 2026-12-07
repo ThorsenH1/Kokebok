@@ -5,6 +5,8 @@ import {
   CalendarDays,
   Camera,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Loader2,
   MessageSquare,
   Package,
@@ -70,20 +72,34 @@ export function AiChatDock({
   const [images, setImages] = useState<string[]>([]);
   const [sending, setSending] = useState(false);
   const [resizing, setResizing] = useState(false);
+  const [sheetMode, setSheetMode] = useState<'half' | 'full'>('half');
+  const [sheetDragY, setSheetDragY] = useState(0);
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    if (open) {
+      setSheetMode('half');
+      setSheetDragY(0);
+    }
+  }, [open]);
+
   const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (window.innerWidth < 1024) return;
+    if (window.innerWidth < 768) return;
     e.preventDefault();
     setResizing(true);
     document.body.style.userSelect = 'none';
     document.body.style.cursor = 'col-resize';
 
     const onMove = (ev: PointerEvent) => {
-      const maxAllowed = Math.min(660, Math.max(360, Math.floor(window.innerWidth * 0.52)));
-      const next = Math.min(maxAllowed, Math.max(300, window.innerWidth - ev.clientX));
+      const isTabletPortrait = window.innerWidth < 1024;
+      const minW = isTabletPortrait ? 270 : 300;
+      const maxAllowed = Math.min(
+        isTabletPortrait ? 440 : 660,
+        Math.max(minW + 40, Math.floor(window.innerWidth * 0.52))
+      );
+      const next = Math.min(maxAllowed, Math.max(minW, window.innerWidth - ev.clientX));
       onResize(next);
     };
 
@@ -94,6 +110,39 @@ export function AiChatDock({
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  const startSheetDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (window.innerWidth >= 768) return;
+    e.preventDefault();
+    const startY = e.clientY;
+    let latestDelta = 0;
+
+    const onMove = (ev: PointerEvent) => {
+      latestDelta = ev.clientY - startY;
+      setSheetDragY(Math.max(-140, Math.min(240, latestDelta)));
+    };
+
+    const onUp = () => {
+      setSheetDragY(0);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+
+      if (latestDelta < -50) {
+        setSheetMode('full');
+      } else if (latestDelta > 65) {
+        if (sheetMode === 'full') {
+          setSheetMode('half');
+        } else {
+          onClose();
+        }
+      }
     };
 
     window.addEventListener('pointermove', onMove);
@@ -218,15 +267,42 @@ export function AiChatDock({
 
   return (
     <>
-      <div className="ai-dock-mobile-backdrop" onClick={onClose} aria-hidden="true" />
-      <aside className={`ai-dock ${resizing ? 'resizing' : ''}`} aria-label="Kjøkken-AI Chat">
+      {sheetMode === 'full' && (
+        <div
+          className="ai-dock-mobile-backdrop"
+          onClick={() => setSheetMode('half')}
+          aria-hidden="true"
+        />
+      )}
+      <aside
+        className={`ai-dock sheet-${sheetMode} ${resizing ? 'resizing' : ''}`}
+        style={
+          sheetDragY !== 0
+            ? ({ transform: `translateY(${Math.max(0, sheetDragY)}px)` } as React.CSSProperties)
+            : undefined
+        }
+        aria-label="Kjøkken-AI Chat"
+      >
+        {/* Mobile bottom-sheet drag pill */}
+        <div
+          className="ai-sheet-handle"
+          onPointerDown={startSheetDrag}
+          onClick={() => setSheetMode((m) => (m === 'half' ? 'full' : 'half'))}
+          role="button"
+          tabIndex={0}
+          aria-label={sheetMode === 'half' ? 'Dra opp for større chat' : 'Dra ned for halv skjerm'}
+        >
+          <span className="ai-sheet-pill" />
+        </div>
+
+        {/* Tablet/Desktop side resize handle */}
         <div
           className="ai-dock-resizer"
           role="separator"
           aria-orientation="vertical"
           aria-label="Juster bredden på Kjøkken-AI"
           aria-valuenow={width}
-          aria-valuemin={300}
+          aria-valuemin={270}
           aria-valuemax={660}
           tabIndex={0}
           title="Dra for å justere bredden (dobbeltklikk for standard)"
@@ -265,6 +341,16 @@ export function AiChatDock({
           </div>
 
           <div className="row" style={{ gap: '0.3rem' }}>
+            <button
+              type="button"
+              className="icon-btn ai-sheet-toggle-btn"
+              style={{ width: 32, height: 32 }}
+              onClick={() => setSheetMode((m) => (m === 'half' ? 'full' : 'half'))}
+              title={sheetMode === 'half' ? 'Utvid chatten' : 'Halv skjerm (se oppskriften bak)'}
+              aria-label={sheetMode === 'half' ? 'Utvid chatten' : 'Halv skjerm'}
+            >
+              {sheetMode === 'half' ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+            </button>
             {aiChat.length > 0 && (
               <button
                 type="button"
@@ -488,9 +574,8 @@ export function AiChatDock({
             />
 
             <textarea
-              className="textarea"
+              className="textarea ai-dock-textarea"
               rows={2}
-              style={{ flex: 1, minHeight: 40, maxHeight: 110, fontSize: '0.88rem', padding: '0.5rem 0.65rem' }}
               placeholder="F.eks. «Finn pinnekjøtt fra MatPrat og legg i Julemat»..."
               value={input}
               onChange={(e) => setInput(e.target.value)}
