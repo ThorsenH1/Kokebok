@@ -221,8 +221,24 @@ export async function saveMealPlan(uid: string, mealPlan: MealPlan): Promise<voi
   );
 }
 
+function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefinedDeep(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
 export async function saveShoppingList(uid: string, list: ShoppingItem[]): Promise<void> {
-  const clean = normalizeShoppingList(list);
+  const clean = stripUndefinedDeep(normalizeShoppingList(list));
   await setDoc(
     doc(db, 'users', uid, 'settings', 'shoppingList'),
     { data: clean, updatedAt: serverTimestamp() },
@@ -256,20 +272,26 @@ export async function createHousehold(input: {
 }): Promise<Household> {
   const inviteCode = generateInviteCode();
   const householdRef = doc(collection(db, 'households'));
-  const cleanList = normalizeShoppingList(input.initialShoppingList);
+  const cleanList = stripUndefinedDeep(normalizeShoppingList(input.initialShoppingList));
+  const cleanMealPlan = stripUndefinedDeep(input.initialMealPlan || {});
+  const cleanOwner: HouseholdMember = {
+    uid: input.owner.uid,
+    email: String(input.owner.email || '').toLowerCase(),
+    displayName: String(input.owner.displayName || input.owner.email || 'Medlem'),
+  };
 
   const data: Omit<Household, 'id'> = {
     name: input.name.trim() || 'Vår husstand',
     inviteCode,
-    ownerUid: input.owner.uid,
-    memberUids: [input.owner.uid],
-    members: [input.owner],
-    mealPlan: input.initialMealPlan || {},
+    ownerUid: cleanOwner.uid,
+    memberUids: [cleanOwner.uid],
+    members: [cleanOwner],
+    mealPlan: cleanMealPlan,
     shoppingList: cleanList,
   };
 
   await setDoc(householdRef, {
-    ...data,
+    ...stripUndefinedDeep(data),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -345,7 +367,7 @@ export async function leaveHousehold(uid: string, household: Household): Promise
 
 export async function saveHouseholdMealPlan(householdId: string, mealPlan: MealPlan): Promise<void> {
   await updateDoc(doc(db, 'households', householdId), {
-    mealPlan,
+    mealPlan: stripUndefinedDeep(mealPlan || {}),
     updatedAt: serverTimestamp(),
   });
 }
@@ -355,7 +377,7 @@ export async function saveHouseholdShoppingList(
   list: ShoppingItem[]
 ): Promise<void> {
   await updateDoc(doc(db, 'households', householdId), {
-    shoppingList: normalizeShoppingList(list),
+    shoppingList: stripUndefinedDeep(normalizeShoppingList(list)),
     updatedAt: serverTimestamp(),
   });
 }
@@ -395,7 +417,7 @@ export async function savePantryItem(
   item: Omit<PantryItem, 'id' | 'createdAt' | 'updatedAt'>,
   existingId?: string
 ): Promise<string> {
-  const payload = { ...item, updatedAt: serverTimestamp() };
+  const payload = { ...stripUndefinedDeep(item), updatedAt: serverTimestamp() };
   if (existingId) {
     await setDoc(doc(db, 'users', uid, 'pantry', existingId), payload, { merge: true });
     return existingId;

@@ -159,12 +159,17 @@ export function normalizeShoppingList(list: unknown): ShoppingItem[] {
 
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
       const obj = raw as Record<string, unknown>;
-      normalized.push({
+      const entry: ShoppingItem = {
         text,
         checked: Boolean(obj.checked),
-        addedAt: typeof obj.addedAt === 'number' ? obj.addedAt : undefined,
-        category: typeof obj.category === 'string' ? obj.category : undefined,
-      });
+      };
+      if (typeof obj.addedAt === 'number' && Number.isFinite(obj.addedAt)) {
+        entry.addedAt = obj.addedAt;
+      }
+      if (typeof obj.category === 'string' && obj.category.trim()) {
+        entry.category = obj.category.trim();
+      }
+      normalized.push(entry);
     } else {
       normalized.push({ text, checked: false });
     }

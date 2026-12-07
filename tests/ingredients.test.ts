@@ -66,10 +66,14 @@ describe('normalizeShoppingList', () => {
     ]);
 
     expect(list).toEqual([
-      { text: 'Melk', checked: false, addedAt: undefined, category: undefined },
+      { text: 'Melk', checked: false },
       { text: 'Brød', checked: false },
-      { text: 'Ost', checked: true, addedAt: undefined, category: undefined },
+      { text: 'Ost', checked: true },
     ]);
+    // Ensure zero undefined keys so Firestore setDoc never throws
+    for (const item of list) {
+      expect(Object.values(item)).not.toContain(undefined);
+    }
   });
 });
 
