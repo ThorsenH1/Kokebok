@@ -21,7 +21,13 @@ import { useAuth } from '../contexts/AuthContext';
 import { useData } from '../contexts/DataContext';
 import { getWeekDays } from '../lib/dates';
 import { createAiScanJob, createFridgeScanJob, deleteAiJob } from '../lib/firestore';
-import { compressImageToBudget, getTotalImageBytes, MAX_RECIPE_IMAGE_BYTES } from '../lib/images';
+import {
+  compressImageToBudget,
+  formatFirestoreActionError,
+  getTotalImageBytes,
+  MAX_AI_JOB_IMAGE_BYTES,
+  MAX_SINGLE_AI_IMAGE_BYTES,
+} from '../lib/images';
 import type { AiJob, AiJobType, AppRoute } from '../types';
 
 interface AiScannerViewProps {
@@ -92,19 +98,26 @@ export function AiScannerView({
 
     for (const file of Array.from(fileList)) {
       if (!file.type.startsWith('image/')) continue;
-      const remaining = MAX_RECIPE_IMAGE_BYTES - getTotalImageBytes(current);
+      if (current.length >= 4) {
+        notify('Maks 4 bilder per skann. Send inn disse bildene først.', 'warning');
+        break;
+      }
+      const remaining = MAX_AI_JOB_IMAGE_BYTES - getTotalImageBytes(current);
       if (remaining < 45_000) {
-        notify('Maks bildeplass per skann er nådd (ca. 850 KB). Send inn disse bildene først.', 'warning');
+        notify('Maks bildeplass per skann er nådd. Send inn disse bildene først.', 'warning');
         break;
       }
       try {
-        const compressed = await compressImageToBudget(file, remaining);
+        const perImageBudget = Math.min(remaining, MAX_SINGLE_AI_IMAGE_BYTES);
+        const compressed = await compressImageToBudget(file, perImageBudget);
         if (compressed) {
           current = [...current, compressed];
           added++;
+        } else {
+          notify(`Bildet "${file.name}" var for stort til å komprimeres`, 'warning');
         }
       } catch {
-        notify(`Kunne ikke lese "${file.name}"`, 'error');
+        notify(`Kunne ikke lese "${file.name}" (prøv JPG/PNG hvis dette var HEIC)`, 'error');
       }
     }
 
@@ -185,8 +198,12 @@ export function AiScannerView({
             : 'Lagt i kø — T3 Code behandler oppskriften så snart broen starter.',
           'success'
         );
-      } catch {
-        notify('Kunne ikke opprette AI-skanning. Sjekk at du har AI-tilgang i innstillinger.', 'error');
+      } catch (err) {
+        console.error('[Kokebok] AI-skanning feilet:', err);
+        notify(
+          formatFirestoreActionError(err, 'Kunne ikke opprette AI-skanning. Prøv igjen.'),
+          'error'
+        );
       } finally {
         setSubmitting(false);
       }
@@ -231,8 +248,12 @@ export function AiScannerView({
           : 'Lagt i kø — behandles så snart lokal T3 Code-bro er tilkoblet.',
         'success'
       );
-    } catch {
-      notify('Kunne ikke starte kjøleskap-skanning. Sjekk AI-tilgang i innstillinger.', 'error');
+    } catch (err) {
+      console.error('[Kokebok] Kjøleskap-skanning feilet:', err);
+      notify(
+        formatFirestoreActionError(err, 'Kunne ikke starte kjøleskap-skanning. Prøv igjen.'),
+        'error'
+      );
     } finally {
       setSubmitting(false);
     }

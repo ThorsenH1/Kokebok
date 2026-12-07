@@ -18,7 +18,13 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { useData } from '../contexts/DataContext';
 import { clearAiChatHistory, sendAiChatMessage } from '../lib/firestore';
-import { compressImageToBudget, getTotalImageBytes, MAX_RECIPE_IMAGE_BYTES } from '../lib/images';
+import {
+  compressImageToBudget,
+  formatFirestoreActionError,
+  getTotalImageBytes,
+  MAX_AI_JOB_IMAGE_BYTES,
+  MAX_SINGLE_AI_IMAGE_BYTES,
+} from '../lib/images';
 import type { AppRoute, ExecutedChatAction } from '../types';
 
 interface AiChatViewProps {
@@ -76,13 +82,25 @@ export function AiChatView({ initialPrompt = '', onNavigate }: AiChatViewProps) 
     let current = [...images];
     for (const file of Array.from(fileList)) {
       if (!file.type.startsWith('image/')) continue;
-      const remaining = MAX_RECIPE_IMAGE_BYTES - getTotalImageBytes(current);
+      if (current.length >= 3) {
+        notify('Maks 3 bilder per chat-melding', 'warning');
+        break;
+      }
+      const remaining = MAX_AI_JOB_IMAGE_BYTES - getTotalImageBytes(current);
       if (remaining < 45_000) {
         notify('Maks bildeplass nådd for denne meldingen', 'warning');
         break;
       }
-      const compressed = await compressImageToBudget(file, remaining);
-      if (compressed) current = [...current, compressed];
+      try {
+        const compressed = await compressImageToBudget(
+          file,
+          Math.min(remaining, MAX_SINGLE_AI_IMAGE_BYTES)
+        );
+        if (compressed) current = [...current, compressed];
+        else notify(`Bildet "${file.name}" var for stort til å komprimeres`, 'warning');
+      } catch {
+        notify(`Kunne ikke lese "${file.name}"`, 'error');
+      }
     }
     setImages(current);
   };
@@ -119,8 +137,12 @@ export function AiChatView({ initialPrompt = '', onNavigate }: AiChatViewProps) 
       });
       setInput('');
       setImages([]);
-    } catch {
-      notify('Kunne ikke sende melding. Sjekk at du har AI-tilgang i Innstillinger.', 'error');
+    } catch (err) {
+      console.error('[Kokebok] Chat-melding feilet:', err);
+      notify(
+        formatFirestoreActionError(err, 'Kunne ikke sende melding. Prøv igjen.'),
+        'error'
+      );
     } finally {
       setSending(false);
     }

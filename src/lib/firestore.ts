@@ -675,8 +675,15 @@ export async function createFridgeScanJob(input: {
     bookId: null,
     images: input.images,
     desiredMealsText: input.desiredMealsText.trim(),
-    desiredRecipes: input.desiredRecipes,
-    existingPantry: input.existingPantry,
+    desiredRecipes: input.desiredRecipes.slice(0, 20).map((r) => ({
+      name: String(r.name || ''),
+      ingredients: String(r.ingredients || '').slice(0, 600),
+    })),
+    existingPantry: input.existingPantry.slice(0, 80).map((p) => ({
+      name: String(p.name || ''),
+      quantity: Number.isFinite(p.quantity) ? p.quantity : 1,
+      unit: String(p.unit || 'stk'),
+    })),
     addToPantry: input.addToPantry,
     addMissingToShoppingList: input.addMissingToShoppingList,
     progress: 'Venter på lokal T3 Code-agent...',
@@ -721,18 +728,38 @@ export async function sendAiChatMessage(input: {
     bookId: null,
     images: input.images || [],
     chatPrompt: input.message.trim(),
-    chatHistory: input.history.slice(-10),
+    chatHistory: input.history.slice(-10).map((m) => ({
+      role: m.role,
+      text: String(m.text || '').slice(0, 1200),
+    })),
     contextSnapshot: {
-      pantry: input.pantry.slice(0, 80),
-      recipes: input.recipes.slice(0, 60).map((r) => ({
-        id: r.id,
-        name: r.name,
-        category: r.category,
-        ingredients: r.ingredients.slice(0, 450),
+      pantry: input.pantry.slice(0, 80).map((p) => ({
+        id: String(p.id || ''),
+        name: String(p.name || ''),
+        quantity: Number.isFinite(p.quantity) ? p.quantity : 1,
+        unit: String(p.unit || 'stk'),
+        ...(p.expiryDate ? { expiryDate: String(p.expiryDate) } : {}),
       })),
-      books: input.books.slice(0, 40).map((b) => ({ id: b.id, name: b.name })),
-      shoppingList: input.shoppingList.filter((i) => !i.checked).slice(0, 50).map((i) => i.text),
-      mealPlan: input.mealPlan,
+      recipes: input.recipes.slice(0, 60).map((r) => ({
+        id: String(r.id || ''),
+        name: String(r.name || ''),
+        category: String(r.category || ''),
+        ingredients: String(r.ingredients || '').slice(0, 450),
+      })),
+      books: input.books.slice(0, 40).map((b) => ({ id: String(b.id || ''), name: String(b.name || '') })),
+      shoppingList: input.shoppingList.filter((i) => !i.checked).slice(0, 50).map((i) => String(i.text || '')),
+      mealPlan: Object.fromEntries(
+        Object.entries(input.mealPlan || {})
+          .slice(0, 21)
+          .map(([k, v]) => [
+            k,
+            {
+              name: String(v?.name || ''),
+              ...(v?.recipeId ? { recipeId: String(v.recipeId) } : {}),
+              ...(v?.ingredients ? { ingredients: String(v.ingredients).slice(0, 300) } : {}),
+            },
+          ])
+      ),
       today: new Date().toISOString().slice(0, 10),
     },
     progress: 'Kjøkken-AI tenker...',
