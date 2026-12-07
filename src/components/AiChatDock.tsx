@@ -24,10 +24,12 @@ import type { AppRoute, ExecutedChatAction } from '../types';
 
 interface AiChatDockProps {
   open: boolean;
+  width: number;
   prefillPrompt: string;
   onConsumePrefill: () => void;
   onClose: () => void;
   onOpen: () => void;
+  onResize: (width: number) => void;
   onNavigate: (route: AppRoute) => void;
 }
 
@@ -40,10 +42,12 @@ const QUICK_STARTERS = [
 
 export function AiChatDock({
   open,
+  width,
   prefillPrompt,
   onConsumePrefill,
   onClose,
   onOpen,
+  onResize,
   onNavigate,
 }: AiChatDockProps) {
   const { user } = useAuth();
@@ -65,9 +69,37 @@ export function AiChatDock({
   const [input, setInput] = useState('');
   const [images, setImages] = useState<string[]>([]);
   const [sending, setSending] = useState(false);
+  const [resizing, setResizing] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (window.innerWidth < 1024) return;
+    e.preventDefault();
+    setResizing(true);
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'col-resize';
+
+    const onMove = (ev: PointerEvent) => {
+      const maxAllowed = Math.min(660, Math.max(360, Math.floor(window.innerWidth * 0.52)));
+      const next = Math.min(maxAllowed, Math.max(300, window.innerWidth - ev.clientX));
+      onResize(next);
+    };
+
+    const onUp = () => {
+      setResizing(false);
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
 
   useEffect(() => {
     if (prefillPrompt) {
@@ -187,7 +219,31 @@ export function AiChatDock({
   return (
     <>
       <div className="ai-dock-mobile-backdrop" onClick={onClose} aria-hidden="true" />
-      <aside className="ai-dock" aria-label="Kjøkken-AI Chat">
+      <aside className={`ai-dock ${resizing ? 'resizing' : ''}`} aria-label="Kjøkken-AI Chat">
+        <div
+          className="ai-dock-resizer"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Juster bredden på Kjøkken-AI"
+          aria-valuenow={width}
+          aria-valuemin={300}
+          aria-valuemax={660}
+          tabIndex={0}
+          title="Dra for å justere bredden (dobbeltklikk for standard)"
+          onPointerDown={startResize}
+          onDoubleClick={() => onResize(365)}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowLeft') {
+              e.preventDefault();
+              onResize(width + 24);
+            } else if (e.key === 'ArrowRight') {
+              e.preventDefault();
+              onResize(width - 24);
+            }
+          }}
+        >
+          <span className="ai-dock-resizer-grip" />
+        </div>
         <header className="ai-dock-header">
           <div className="row" style={{ gap: '0.55rem' }}>
             <span className="ai-dock-avatar">

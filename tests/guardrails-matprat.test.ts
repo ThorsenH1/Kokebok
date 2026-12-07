@@ -6,6 +6,7 @@ import {
   searchMatpratCatalog,
   validateMatpratUrl,
 } from '../agent/matprat.mjs';
+import { extractDishKeywords } from '../agent/recipe-image.mjs';
 
 describe('cheap-only model allowlist and anti-abuse guardrails', () => {
   it('defaults to Haiku -> Luna -> Terra -> Copilot -> Hydrogen (Antigravity last)', () => {
@@ -130,5 +131,13 @@ describe('MatPrat.no search and recipe parser', () => {
     expect(recipe.instructions).toBe('1. Rør sammen farsen.\n2. Brun i smør.');
     expect(recipe.images).toEqual(['https://images.matprat.no/test.webp']);
     expect(parseIsoDurationMinutes('PT1H15M')).toBe('75');
+  });
+
+  it('extracts core Norwegian dish keywords while ignoring filler adjectives', () => {
+    expect(extractDishKeywords('Bestemors hjemmelagde kjøttkaker i brun saus')).toEqual([
+      'kjottkaker',
+      'brun',
+      'saus',
+    ]);
   });
 });

@@ -23,6 +23,18 @@ import { SettingsView } from './views/SettingsView';
 import type { AppRoute } from './types';
 
 const CHAT_OPEN_KEY = 'kokebok_ai_dock_open_v6';
+const CHAT_WIDTH_KEY = 'kokebok_ai_dock_width_v6';
+const DEFAULT_CHAT_WIDTH = 365;
+
+function getInitialChatWidth(): number {
+  try {
+    const saved = Number(localStorage.getItem(CHAT_WIDTH_KEY));
+    if (Number.isFinite(saved) && saved >= 300 && saved <= 660) return saved;
+  } catch {
+    // Ignore storage errors
+  }
+  return DEFAULT_CHAT_WIDTH;
+}
 
 function getInitialChatOpen(): boolean {
   try {
@@ -39,12 +51,23 @@ function AuthenticatedApp() {
   const { user, loading } = useAuth();
   const [route, setRoute] = useState<AppRoute>({ view: 'dashboard' });
   const [chatOpen, setChatOpen] = useState<boolean>(getInitialChatOpen);
+  const [chatWidth, setChatWidth] = useState<number>(getInitialChatWidth);
   const [chatPrefill, setChatPrefill] = useState('');
 
   const handleToggleChat = useCallback((next: boolean) => {
     setChatOpen(next);
     try {
       localStorage.setItem(CHAT_OPEN_KEY, String(next));
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const handleResizeChat = useCallback((nextWidth: number) => {
+    const clamped = Math.round(Math.min(660, Math.max(300, nextWidth)));
+    setChatWidth(clamped);
+    try {
+      localStorage.setItem(CHAT_WIDTH_KEY, String(clamped));
     } catch {
       // Ignore storage errors
     }
@@ -86,9 +109,11 @@ function AuthenticatedApp() {
     <Layout
       route={route}
       chatOpen={chatOpen}
+      chatWidth={chatWidth}
       chatPrefill={chatPrefill}
       onConsumeChatPrefill={() => setChatPrefill('')}
       onToggleChat={handleToggleChat}
+      onResizeChat={handleResizeChat}
       onNavigate={navigate}
     >
       {route.view === 'dashboard' && (

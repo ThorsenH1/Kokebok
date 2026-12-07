@@ -607,6 +607,29 @@ export async function createMatpratImportJob(input: {
   return ref.id;
 }
 
+export async function createFindRecipeImageJob(input: {
+  uid: string;
+  userEmail: string;
+  recipeName: string;
+  recipeId?: string;
+}): Promise<string> {
+  const ref = await addDoc(collection(db, 'aiJobs'), {
+    uid: input.uid,
+    userEmail: input.userEmail.toLowerCase(),
+    jobType: 'find_recipe_image',
+    status: 'pending',
+    mode: input.recipeId ? 'auto_save' : 'preview',
+    bookId: null,
+    images: [],
+    recipeName: input.recipeName.trim(),
+    ...(input.recipeId ? { recipeId: input.recipeId } : {}),
+    progress: `Finner matbilde for «${input.recipeName.trim()}»...`,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  return ref.id;
+}
+
 export async function createAiScanJob(input: {
   uid: string;
   userEmail: string;

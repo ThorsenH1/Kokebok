@@ -24,12 +24,22 @@ export function parseQuantity(str: string): number {
     '¾': 0.75,
     '⅓': 1 / 3,
     '⅔': 2 / 3,
+    '⅛': 0.125,
   };
   if (unicodeMap[cleaned] !== undefined) return unicodeMap[cleaned];
 
-  const mixedUnicode = cleaned.match(/^(\d+)\s*([½¼¾⅓⅔])$/);
+  const mixedUnicode = cleaned.match(/^(\d+)\s*([½¼¾⅓⅔⅛])$/);
   if (mixedUnicode) {
     return parseInt(mixedUnicode[1], 10) + (unicodeMap[mixedUnicode[2]] ?? 0);
+  }
+
+  // Handle mixed slash fractions like "1 1/2"
+  const mixedSlash = cleaned.match(/^(\d+)\s+(\d+)\s*\/\s*(\d+)$/);
+  if (mixedSlash) {
+    const whole = parseInt(mixedSlash[1], 10);
+    const num = parseInt(mixedSlash[2], 10);
+    const den = parseInt(mixedSlash[3], 10);
+    if (den !== 0) return whole + num / den;
   }
 
   if (cleaned.includes('/')) {
@@ -42,26 +52,47 @@ export function parseQuantity(str: string): number {
   return parseFloat(cleaned.replace(',', '.'));
 }
 
-export function formatScaledQuantity(value: number): string {
-  if (!Number.isFinite(value)) return '';
+export function formatScaledQuantity(value: number, unit?: string): string {
+  if (!Number.isFinite(value) || value <= 0) return '';
+  const unitLower = (unit || '').toLowerCase();
+
+  // For larger weights/volumes in grams or ml, round cleanly to whole numbers
+  if ((unitLower === 'g' || unitLower === 'gram' || unitLower === 'ml') && value >= 25) {
+    return String(Math.round(value));
+  }
+
   const rounded = Math.round(value * 100) / 100;
   const whole = Math.floor(rounded);
   const frac = Math.round((rounded - whole) * 100) / 100;
 
-  if (frac === 0) return String(whole);
-  if (Math.abs(frac - 0.5) < 0.03) return whole > 0 ? `${whole}½` : '½';
-  if (Math.abs(frac - 0.25) < 0.03) return whole > 0 ? `${whole}¼` : '¼';
-  if (Math.abs(frac - 0.75) < 0.03) return whole > 0 ? `${whole}¾` : '¾';
+  if (frac < 0.03) return String(whole || (rounded < 0.125 ? '⅛' : whole));
+  if (frac > 0.97) return String(whole + 1);
+  if (Math.abs(frac - 0.5) < 0.04) return whole > 0 ? `${whole}½` : '½';
+  if (Math.abs(frac - 0.25) < 0.04) return whole > 0 ? `${whole}¼` : '¼';
+  if (Math.abs(frac - 0.75) < 0.04) return whole > 0 ? `${whole}¾` : '¾';
+  if (Math.abs(frac - 0.33) < 0.03) return whole > 0 ? `${whole}⅓` : '⅓';
+  if (Math.abs(frac - 0.67) < 0.03) return whole > 0 ? `${whole}⅔` : '⅔';
+  if (whole === 0 && Math.abs(frac - 0.125) < 0.03) return '⅛';
 
   return rounded.toFixed(1).replace(/\.0$/, '').replace('.', ',');
 }
 
-const SCALE_REGEX =
-  /(^|[\s(])(\d+\s*[½¼¾⅓⅔]|[½¼¾⅓⅔]|\d+(?:[.,]\d+)?(?:\s*\/\s*\d+)?)\s*(dl|l|ml|g|kg|ss|ts|stk|kopp|kopper|gram|kilo|liter|desiliter|spiseskje|teskje|fedd|pk|boks|bokser)?(?=\s|$|[.,;)])/gi;
+const QTY_TOKEN =
+  '(?:\\d+\\s*[½¼¾⅓⅔⅛]|\\d+\\s+\\d+\\s*\\/\\s*\\d+|[½¼¾⅓⅔⅛]|\\d+(?:[.,]\\d+)?(?:\\s*\\/\\s*\\d+)?)';
+
+const UNIT_TOKEN =
+  'dl|l|ml|cl|g|kg|ss|ts|stk|kopp|kopper|gram|kilo|liter|desiliter|spiseskje|spiseskjeer|teskje|teskjeer|fedd|pk|pakke|pakker|boks|bokser|pose|poser|skive|skiver|bunt|klype|klyper|neve|never';
+
+const RANGE_AND_QTY_REGEX = new RegExp(
+  `(^|[\\s(])(${QTY_TOKEN})(?:\\s*([-–])\\s*(${QTY_TOKEN}))?\\s*(${UNIT_TOKEN})?(?=\\s|$|[.,;)])`,
+  'gi'
+);
+
+const NON_INGREDIENT_UNIT_AHEAD = /^\s*(?:°\s*c|grader|min(?:utter)?|timer?|sek(?:under)?|cm|mm)\b/i;
 
 export function scaleIngredients(ingredients: string, scale: number): string {
   const raw = ingredientsToString(ingredients);
-  if (!raw || scale === 1) return raw;
+  if (!raw || Math.abs(scale - 1) < 0.001) return raw;
 
   return raw
     .split('\n')
@@ -70,12 +101,30 @@ export function scaleIngredients(ingredients: string, scale: number): string {
       const trimmed = line.trim();
       if (!trimmed || trimmed.endsWith(':') || trimmed.startsWith('#')) return line;
 
-      return line.replace(SCALE_REGEX, (match, prefix: string, num: string, unit?: string) => {
-        const value = parseQuantity(num);
-        if (Number.isNaN(value)) return match;
-        const formatted = formatScaledQuantity(value * scale);
-        return unit ? `${prefix}${formatted} ${unit}` : `${prefix}${formatted}`;
-      });
+      return line.replace(
+        RANGE_AND_QTY_REGEX,
+        (match, prefix: string, num1: string, dash: string | undefined, num2: string | undefined, unit: string | undefined, offset: number, fullStr: string) => {
+          // Avoid scaling oven temps ("200 °C") or times ("25 min")
+          const afterMatch = fullStr.slice(offset + match.length);
+          if (!unit && NON_INGREDIENT_UNIT_AHEAD.test(afterMatch)) {
+            return match;
+          }
+
+          const val1 = parseQuantity(num1);
+          if (Number.isNaN(val1)) return match;
+          const fmt1 = formatScaledQuantity(val1 * scale, unit);
+
+          if (dash && num2) {
+            const val2 = parseQuantity(num2);
+            if (!Number.isNaN(val2)) {
+              const fmt2 = formatScaledQuantity(val2 * scale, unit);
+              return unit ? `${prefix}${fmt1}${dash}${fmt2} ${unit}` : `${prefix}${fmt1}${dash}${fmt2}`;
+            }
+          }
+
+          return unit ? `${prefix}${fmt1} ${unit}` : `${prefix}${fmt1}`;
+        }
+      );
     })
     .join('\n');
 }

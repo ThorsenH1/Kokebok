@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Clock, ListChecks, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Clock, ListChecks, Sun, X } from 'lucide-react';
 import { useTimer } from '../contexts/TimerContext';
+import { useWakeLock } from '../hooks/useWakeLock';
 import { extractIngredientLines, scaleIngredients } from '../lib/ingredients';
 import type { Recipe } from '../types';
 
@@ -8,14 +9,16 @@ interface CookingModeModalProps {
   open: boolean;
   recipe: Recipe;
   scale: number;
+  servingsLabel?: string;
   onClose: () => void;
 }
 
-export function CookingModeModal({ open, recipe, scale, onClose }: CookingModeModalProps) {
+export function CookingModeModal({ open, recipe, scale, servingsLabel, onClose }: CookingModeModalProps) {
   const timer = useTimer();
   const [stepIdx, setStepIdx] = useState(0);
   const [showIngredients, setShowIngredients] = useState(false);
   const [checkedIng, setCheckedIng] = useState<Set<number>>(new Set());
+  const wakeLock = useWakeLock(open);
 
   const steps = useMemo(() => {
     const raw = recipe.instructions.trim();
@@ -32,21 +35,8 @@ export function CookingModeModal({ open, recipe, scale, onClose }: CookingModeMo
     [recipe.ingredients, scale]
   );
 
-  // Keep screen awake while cooking if browser supports Wake Lock
   useEffect(() => {
-    if (!open) return;
-    setStepIdx(0);
-    let wakeLock: { release: () => Promise<void> } | null = null;
-    const nav = navigator as Navigator & {
-      wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
-    };
-    nav.wakeLock?.request('screen').then((lock) => {
-      wakeLock = lock;
-    }).catch(() => {});
-
-    return () => {
-      wakeLock?.release().catch(() => {});
-    };
+    if (open) setStepIdx(0);
   }, [open]);
 
   if (!open) return null;
@@ -67,8 +57,12 @@ export function CookingModeModal({ open, recipe, scale, onClose }: CookingModeMo
           <strong style={{ fontFamily: 'var(--font-display)', fontSize: '1.1rem' }}>
             {recipe.name}
           </strong>
-          <div style={{ fontSize: '0.82rem', color: 'var(--ink-muted)' }}>
-            Steg {stepIdx + 1} av {steps.length} • Skjerm holdes våken
+          <div className="row" style={{ gap: '0.4rem', fontSize: '0.82rem', color: 'var(--ink-muted)' }}>
+            <span>Steg {stepIdx + 1} av {steps.length}</span>
+            <span>•</span>
+            <span style={{ color: wakeLock.active ? 'var(--success)' : undefined, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              <Sun size={13} /> {wakeLock.active ? 'Skjerm holdes våken' : 'Kokemodus aktiv'}
+            </span>
           </div>
         </div>
         <div className="row">
@@ -93,7 +87,9 @@ export function CookingModeModal({ open, recipe, scale, onClose }: CookingModeMo
       <div className="cook-mode-body">
         {showIngredients ? (
           <div className="card card-pad">
-            <h3 style={{ marginBottom: '0.75rem' }}>Ingredienser ({scale === 1 ? '1×' : `${scale}×`})</h3>
+            <h3 style={{ marginBottom: '0.75rem' }}>
+              Ingredienser ({servingsLabel || (scale === 1 ? '1×' : `${Number(scale.toFixed(2))}×`)})
+            </h3>
             <ul className="ingredient-list">
               {ingredients.map((line, i) => (
                 <li

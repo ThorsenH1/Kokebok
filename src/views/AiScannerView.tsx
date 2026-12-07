@@ -240,12 +240,16 @@ export function AiScannerView({
 
   const openPreviewInEditor = (job: AiJob) => {
     if (!job.result) return;
+    const { suggestedImageUrl, ...recipeFields } = job.result;
+    const mergedImages = suggestedImageUrl
+      ? [suggestedImageUrl, ...job.images.filter((u) => u !== suggestedImageUrl)]
+      : job.images;
     onNavigate({
       view: 'recipe-editor',
       prefill: {
-        ...job.result,
+        ...recipeFields,
         bookId: job.bookId,
-        images: job.images,
+        images: mergedImages,
         aiGenerated: true,
       },
     });

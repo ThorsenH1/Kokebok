@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
@@ -6,17 +6,34 @@ import {
   Clock,
   Copy,
   Edit3,
+  ImagePlus,
+  Loader2,
+  Minus,
+  Plus,
   Printer,
+  RotateCcw,
   Share2,
   ShoppingCart,
   Star,
+  Sun,
   Trash2,
   Users,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useData } from '../contexts/DataContext';
-import { deleteRecipe, saveRecipe, shareRecipeWithFriend } from '../lib/firestore';
-import { extractIngredientLines, parseServings, scaleIngredients } from '../lib/ingredients';
+import { useWakeLock } from '../hooks/useWakeLock';
+import {
+  createFindRecipeImageJob,
+  deleteRecipe,
+  saveRecipe,
+  shareRecipeWithFriend,
+} from '../lib/firestore';
+import {
+  extractIngredientLines,
+  formatScaledQuantity,
+  parseServings,
+  scaleIngredients,
+} from '../lib/ingredients';
 import { CookingModeModal } from '../components/CookingModeModal';
 import { ImageViewerModal } from '../components/ImageViewerModal';
 import { Modal } from '../components/Modal';
@@ -27,7 +44,16 @@ interface RecipeDetailViewProps {
   onNavigate: (route: AppRoute) => void;
 }
 
-const SCALE_PRESETS = [0.5, 1, 1.5, 2, 3];
+const SCALE_PRESETS = [0.25, 0.5, 1, 1.5, 2, 3, 4];
+const WAKE_LOCK_STORAGE_KEY = 'kokebok_keep_awake_v6';
+
+function getInitialKeepAwake(): boolean {
+  try {
+    return localStorage.getItem(WAKE_LOCK_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
 
 export function RecipeDetailView({ recipeId, onNavigate }: RecipeDetailViewProps) {
   const { user } = useAuth();
@@ -37,6 +63,8 @@ export function RecipeDetailView({ recipeId, onNavigate }: RecipeDetailViewProps
     categories,
     favorites,
     friends,
+    aiJobs,
+    aiAgentOnline,
     toggleFavorite,
     addItemsToShoppingList,
     notify,
@@ -44,16 +72,73 @@ export function RecipeDetailView({ recipeId, onNavigate }: RecipeDetailViewProps
 
   const recipe = recipes.find((r) => r.id === recipeId);
   const [scale, setScale] = useState(1);
+  const [keepAwake, setKeepAwake] = useState<boolean>(getInitialKeepAwake);
   const [checkedIng, setCheckedIng] = useState<Set<number>>(new Set());
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const [cookModeOpen, setCookModeOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [findingImageJobId, setFindingImageJobId] = useState<string | null>(null);
+
+  const wakeLock = useWakeLock(keepAwake && !cookModeOpen);
+
+  useEffect(() => {
+    setScale(1);
+    setCheckedIng(new Set());
+  }, [recipeId]);
+
+  const activeImageJob = useMemo(
+    () => (findingImageJobId ? aiJobs.find((j) => j.id === findingImageJobId) : undefined),
+    [aiJobs, findingImageJobId]
+  );
+
+  useEffect(() => {
+    if (!activeImageJob) return;
+    if (activeImageJob.status === 'completed') {
+      notify(activeImageJob.progress || 'La til nytt hovedbilde!', 'success');
+      setFindingImageJobId(null);
+    } else if (activeImageJob.status === 'failed') {
+      notify(activeImageJob.error || 'Fant ikke et passende matbilde', 'warning');
+      setFindingImageJobId(null);
+    }
+  }, [activeImageJob, notify]);
+
+  const toggleKeepAwake = () => {
+    const next = !keepAwake;
+    setKeepAwake(next);
+    try {
+      localStorage.setItem(WAKE_LOCK_STORAGE_KEY, String(next));
+    } catch {
+      // Ignore storage errors
+    }
+    if (next) {
+      notify(
+        wakeLock.supported
+          ? 'Skjermen holdes våken mens du leser oppskrifter'
+          : 'Nettleseren støtter ikke automatisk skjermlås-sperre (prøv Chrome/Safari)',
+        wakeLock.supported ? 'success' : 'info'
+      );
+    } else {
+      notify('Skjermen kan nå gå i dvale som vanlig', 'info');
+    }
+  };
 
   const scaledIngredientsText = useMemo(
     () => (recipe ? scaleIngredients(recipe.ingredients, scale) : ''),
     [recipe, scale]
   );
+
+  const ingredientDisplayRows = useMemo(() => {
+    if (!scaledIngredientsText.trim()) return [];
+    return scaledIngredientsText
+      .split('\n')
+      .map((line) => line.replace(/^[-•*]\s*/, '').trim())
+      .filter(Boolean)
+      .map((line) => ({
+        isHeader: line.endsWith(':') || line.startsWith('#'),
+        text: line.replace(/^#+\s*/, ''),
+      }));
+  }, [scaledIngredientsText]);
 
   const ingredientLines = useMemo(
     () => extractIngredientLines(scaledIngredientsText),
@@ -83,7 +168,53 @@ export function RecipeDetailView({ recipeId, onNavigate }: RecipeDetailViewProps
   const category = categories.find((c) => c.id === recipe.category);
   const book = recipe.bookId ? books.find((b) => b.id === recipe.bookId) : null;
   const baseServings = parseServings(recipe.servings);
+  const effectiveBaseServings = baseServings || 4;
+  const currentServings = Math.max(0.5, Math.round(effectiveBaseServings * scale * 10) / 10);
+  const servingsDisplay =
+    currentServings === Math.round(currentServings)
+      ? String(Math.round(currentServings))
+      : formatScaledQuantity(currentServings);
+  const scaleLabel =
+    Math.abs(scale - 1) < 0.01
+      ? '1×'
+      : `${Number(scale.toFixed(2)).toString().replace('.', ',')}×`;
   const isFav = favorites.includes(recipe.id);
+
+  const setExactServings = (target: number) => {
+    const clamped = Math.min(50, Math.max(0.5, target));
+    setScale(clamped / effectiveBaseServings);
+  };
+
+  const stepServings = (delta: number) => {
+    const next =
+      currentServings + delta < 1
+        ? 0.5
+        : currentServings < 1 && delta > 0
+          ? 1
+          : Math.round(currentServings) + delta;
+    setExactServings(next);
+  };
+
+  const handleFindMainImage = async () => {
+    if (!user?.email) return;
+    try {
+      const id = await createFindRecipeImageJob({
+        uid: user.uid,
+        userEmail: user.email,
+        recipeName: recipe.name,
+        recipeId: recipe.id,
+      });
+      setFindingImageJobId(id);
+      notify(
+        aiAgentOnline
+          ? `Finner hovedbilde for «${recipe.name}»...`
+          : 'Bildeoppslag lagt i kø til lokal Kokebok-bro er pålogget',
+        'info'
+      );
+    } catch {
+      notify('Kunne ikke starte bildesøk', 'error');
+    }
+  };
 
   const handleAddShopping = async () => {
     const added = await addItemsToShoppingList(ingredientLines);
@@ -187,6 +318,16 @@ export function RecipeDetailView({ recipeId, onNavigate }: RecipeDetailViewProps
         <div className="row">
           <button
             type="button"
+            className={`btn btn-sm wake-lock-btn ${keepAwake ? 'active' : 'btn-secondary'}`}
+            onClick={toggleKeepAwake}
+            aria-pressed={keepAwake}
+            title="Hindre at telefonen eller nettbrettet låser skjermen mens du lager mat"
+          >
+            <Sun size={15} />
+            {keepAwake ? (wakeLock.active ? 'Skjerm våken' : 'Hold våken: På') : 'Hold skjermen våken'}
+          </button>
+          <button
+            type="button"
             className="btn btn-primary btn-sm"
             onClick={() => setCookModeOpen(true)}
           >
@@ -250,10 +391,12 @@ export function RecipeDetailView({ recipeId, onNavigate }: RecipeDetailViewProps
               <BookOpen size={14} /> {book.name}
             </button>
           )}
-          {recipe.servings && (
+          {(recipe.servings || Math.abs(scale - 1) >= 0.01) && (
             <span className="chip tabular">
               <Users size={14} />{' '}
-              {baseServings ? `${Math.round(baseServings * scale)} porsjoner` : recipe.servings}
+              {baseServings || Math.abs(scale - 1) >= 0.01
+                ? `${servingsDisplay} porsjoner`
+                : recipe.servings}
             </span>
           )}
           {recipe.prepTime && (
@@ -265,28 +408,83 @@ export function RecipeDetailView({ recipeId, onNavigate }: RecipeDetailViewProps
         </div>
       </header>
 
-      {/* Original Photos Strip */}
-      {recipe.images.length > 0 && (
-        <div className="photo-strip">
-          {recipe.images.map((src, i) => (
+      {/* Main Editorial Dish Photo + Extra Original Photos Strip */}
+      {recipe.images.length > 0 ? (
+        <div className="recipe-media-showcase">
+          <button
+            type="button"
+            className="recipe-hero-photo"
+            onClick={() => setViewerIndex(0)}
+            title="Klikk for fullskjerm, zoom eller rotasjon"
+          >
+            <img
+              src={recipe.images[0]}
+              alt={recipe.name}
+              style={{
+                transform: recipe.imageRotations?.[0]
+                  ? `rotate(${recipe.imageRotations[0]}deg)`
+                  : undefined,
+              }}
+            />
+          </button>
+
+          {recipe.images.length > 1 && (
+            <div className="photo-strip" style={{ marginTop: '0.75rem', marginBottom: 0 }}>
+              {recipe.images.slice(1).map((src, idx) => {
+                const realIdx = idx + 1;
+                return (
+                  <button
+                    key={realIdx}
+                    type="button"
+                    className="photo-thumb"
+                    onClick={() => setViewerIndex(realIdx)}
+                    title="Klikk for å zoome eller rotere"
+                  >
+                    <img
+                      src={src}
+                      alt={`Originalbilde ${realIdx}`}
+                      style={{
+                        transform: recipe.imageRotations?.[realIdx]
+                          ? `rotate(${recipe.imageRotations[realIdx]}deg)`
+                          : undefined,
+                      }}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="recipe-no-photo-bar no-print">
+          <span className="field-hint" style={{ margin: 0 }}>
+            Ingen hovedbilde på denne oppskriften ennå.
+          </span>
+          <div className="row" style={{ gap: '0.45rem' }}>
             <button
-              key={i}
               type="button"
-              className="photo-thumb"
-              onClick={() => setViewerIndex(i)}
-              title="Klikk for å zoome eller rotere"
+              className="btn btn-secondary btn-sm"
+              onClick={handleFindMainImage}
+              disabled={Boolean(findingImageJobId)}
             >
-              <img
-                src={src}
-                alt={`Originalbilde ${i + 1}`}
-                style={{
-                  transform: recipe.imageRotations?.[i]
-                    ? `rotate(${recipe.imageRotations[i]}deg)`
-                    : undefined,
-                }}
-              />
+              {findingImageJobId ? (
+                <>
+                  <Loader2 size={14} className="spin" /> Finner matbilde...
+                </>
+              ) : (
+                <>
+                  <ImagePlus size={14} /> Finn matbilde automatisk
+                </>
+              )}
             </button>
-          ))}
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => onNavigate({ view: 'recipe-editor', recipeId: recipe.id })}
+            >
+              Last opp eget
+            </button>
+          </div>
         </div>
       )}
 
@@ -296,42 +494,101 @@ export function RecipeDetailView({ recipeId, onNavigate }: RecipeDetailViewProps
         <section className="card card-pad">
           <div className="row-between">
             <h2 style={{ fontSize: '1.2rem' }}>Ingredienser</h2>
-            {baseServings && (
-              <span className="tabular" style={{ fontSize: '0.85rem', color: 'var(--ink-muted)' }}>
-                {Math.round(baseServings * scale)} porsj.
-              </span>
-            )}
+            <span className="tabular" style={{ fontSize: '0.84rem', color: 'var(--ink-muted)' }}>
+              {servingsDisplay} porsj.
+              {Math.abs(scale - 1) >= 0.01 && (
+                <> · {scaleLabel} (orig. {effectiveBaseServings})</>
+              )}
+            </span>
           </div>
 
-          <div className="scaler-bar no-print">
+          {/* Exact Portion Stepper + Scale Presets */}
+          <div className="scaler-bar enhanced no-print">
+            <div className="portion-stepper">
+              <button
+                type="button"
+                className="icon-btn portion-step-btn"
+                onClick={() => stepServings(-1)}
+                disabled={currentServings <= 0.5}
+                aria-label="Færre porsjoner"
+                title="Reduser antall porsjoner"
+              >
+                <Minus size={15} />
+              </button>
+              <label className="portion-input-wrap" aria-label="Antall porsjoner">
+                <input
+                  type="number"
+                  min={0.5}
+                  max={50}
+                  step={currentServings < 1 ? 0.5 : 1}
+                  className="portion-input tabular"
+                  value={currentServings}
+                  onChange={(e) => {
+                    const num = parseFloat(e.target.value);
+                    if (Number.isFinite(num) && num >= 0.5) {
+                      setExactServings(num);
+                    }
+                  }}
+                />
+                <span>porsj.</span>
+              </label>
+              <button
+                type="button"
+                className="icon-btn portion-step-btn"
+                onClick={() => stepServings(1)}
+                disabled={currentServings >= 50}
+                aria-label="Flere porsjoner"
+                title="Øk antall porsjoner"
+              >
+                <Plus size={15} />
+              </button>
+              {Math.abs(scale - 1) >= 0.01 && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ padding: '0.25rem 0.5rem', minHeight: 30, fontSize: '0.78rem' }}
+                  onClick={() => setScale(1)}
+                  title="Tilbakestill til original oppskrift"
+                >
+                  <RotateCcw size={13} /> Nullstill
+                </button>
+              )}
+            </div>
+
             <div className="scaler-pills">
               {SCALE_PRESETS.map((val) => (
                 <button
                   key={val}
                   type="button"
-                  className={`scaler-pill tabular ${scale === val ? 'active' : ''}`}
+                  className={`scaler-pill tabular ${Math.abs(scale - val) < 0.01 ? 'active' : ''}`}
                   onClick={() => setScale(val)}
                 >
-                  {val === 0.5 ? '½×' : val === 1.5 ? '1½×' : `${val}×`}
+                  {val === 0.25 ? '¼×' : val === 0.5 ? '½×' : val === 1.5 ? '1½×' : `${val}×`}
                 </button>
               ))}
             </div>
           </div>
 
-          {ingredientLines.length > 0 ? (
+          {ingredientDisplayRows.length > 0 ? (
             <>
               <ul className="ingredient-list tabular">
-                {ingredientLines.map((line, i) => (
-                  <li
-                    key={i}
-                    className={checkedIng.has(i) ? 'checked' : ''}
-                    onClick={() => toggleIngredientCheck(i)}
-                    style={{ cursor: 'pointer' }}
-                  >
-                    <input type="checkbox" checked={checkedIng.has(i)} onChange={() => {}} />
-                    <span>{line}</span>
-                  </li>
-                ))}
+                {ingredientDisplayRows.map((row, i) =>
+                  row.isHeader ? (
+                    <li key={i} className="ingredient-section-header">
+                      {row.text}
+                    </li>
+                  ) : (
+                    <li
+                      key={i}
+                      className={checkedIng.has(i) ? 'checked' : ''}
+                      onClick={() => toggleIngredientCheck(i)}
+                      style={{ cursor: 'pointer' }}
+                    >
+                      <input type="checkbox" checked={checkedIng.has(i)} onChange={() => {}} />
+                      <span>{row.text}</span>
+                    </li>
+                  )
+                )}
               </ul>
               <button
                 type="button"
@@ -414,6 +671,7 @@ export function RecipeDetailView({ recipeId, onNavigate }: RecipeDetailViewProps
         open={cookModeOpen}
         recipe={recipe}
         scale={scale}
+        servingsLabel={`${servingsDisplay} porsjoner`}
         onClose={() => setCookModeOpen(false)}
       />
 

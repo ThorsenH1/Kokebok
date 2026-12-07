@@ -23,9 +23,11 @@ import type { AppRoute } from '../types';
 interface LayoutProps {
   route: AppRoute;
   chatOpen: boolean;
+  chatWidth: number;
   chatPrefill: string;
   onConsumeChatPrefill: () => void;
   onToggleChat: (open: boolean) => void;
+  onResizeChat: (width: number) => void;
   onNavigate: (route: AppRoute) => void;
   children: React.ReactNode;
 }
@@ -33,9 +35,11 @@ interface LayoutProps {
 export function Layout({
   route,
   chatOpen,
+  chatWidth,
   chatPrefill,
   onConsumeChatPrefill,
   onToggleChat,
+  onResizeChat,
   onNavigate,
   children,
 }: LayoutProps) {
@@ -45,7 +49,10 @@ export function Layout({
   const isActive = (views: AppRoute['view'][]) => views.includes(route.view);
 
   return (
-    <div className={`app-shell ${chatOpen ? 'chat-docked' : ''}`}>
+    <div
+      className={`app-shell ${chatOpen ? 'chat-docked' : ''}`}
+      style={{ '--ai-dock-width': `${chatWidth}px` } as React.CSSProperties}
+    >
       {/* Desktop Navigation Rail (auto-compacts cleanly when AI Chat Dock is open -> zero overlap!) */}
       <aside className={`sidebar ${chatOpen ? 'compact' : ''}`} aria-label="Hovednavigasjon">
         <button
@@ -273,10 +280,12 @@ export function Layout({
       {/* Docked Right Kjøkken-AI Panel (integrated in flex flow — zero overlap!) OR Floating Circle */}
       <AiChatDock
         open={chatOpen}
+        width={chatWidth}
         prefillPrompt={chatPrefill}
         onConsumePrefill={onConsumeChatPrefill}
         onClose={() => onToggleChat(false)}
         onOpen={() => onToggleChat(true)}
+        onResize={onResizeChat}
         onNavigate={onNavigate}
       />
 

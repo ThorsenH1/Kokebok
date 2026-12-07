@@ -100,6 +100,7 @@ const ParsedRecipeSchema = Schema.Struct({
   prepTime: Schema.String,
   notes: Schema.String,
   tags: Schema.Array(Schema.String),
+  imageQuery: Schema.String,
 });
 
 function buildRecipeBrief(payload: {
@@ -132,17 +133,18 @@ function buildRecipeBrief(payload: {
   }
 
   parts.push(
-    "Krav til utdata:",
+    "Krav til utdata (NØYAKTIG OG KJØKKENKLAR OPPSKRIFT):",
     "- Skriv alt på naturlig bokmål (oversett pent til norsk hvis kilden er på et annet språk).",
     "- `name`: Navnet på retten/oppskriften.",
     `- \`category\`: Velg ÉN av disse ID-ene: ${VALID_RECIPE_CATEGORIES.join(", ")}.`,
     "- `source`: Hvem oppskriften er fra eller kilden hvis det fremgår (ellers '').",
-    "- `ingredients`: Én ingrediens per linje med mengde og enhet.",
-    "- `instructions`: Tydelig steg-for-steg fremgangsmåte, ett steg per linje (1. ..., 2. ...).",
-    "- `servings`: Antall porsjoner som kort streng (eller '').",
-    "- `prepTime`: Omtrentlig total tid i minutter som tallstreng (eller '').",
-    "- `notes`: Tips, steketemperaturer eller håndskrevne merknader.",
-    "- `tags`: 2–5 relevante norske emneknagger i små bokstaver."
+    "- `ingredients`: Nøyaktig én ingrediens per linje med eksakte norske metriske mål (g, kg, dl, ml, ss, ts, stk, fedd). Ta med tilberedning der det trengs (f.eks. '1 løk, finhakket', '200 g smør, romtemperert'). Bruk korte deloverskrifter med kolon (f.eks. 'Saus:', 'Tilbehør:') hvis retten har flere deler.",
+    "- `instructions`: Detaljert, nøyaktig steg-for-steg fremgangsmåte, ett nummerert steg per linje (1. ..., 2. ...). Ta ALLTID med eksakt ovnstemperatur (°C og over-/undervarme eller varmluft), varmegrad på kokeplate, koke-/steketider i minutter, form-/kjelestørrelse hvis relevant, og tydelige tegn på når det er ferdig (f.eks. kjernetemperatur, gyllen overflate, blank løk).",
+    "- `servings`: Rent antall porsjoner som tallstreng (f.eks. '4', '6', '12') slik at porsjonskalkulatoren fungerer eksakt.",
+    "- `prepTime`: Omtrentlig total tid i minutter som tallstreng (f.eks. '45').",
+    "- `notes`: Nyttige kokketips, serveringsforslag, hviletid, oppbevaring eller håndskrevne merknader.",
+    "- `tags`: 2–5 relevante norske emneknagger i små bokstaver.",
+    "- `imageQuery`: 2–4 enkle engelske søkeord som beskriver selve retten for å finne et fint hovedbilde (f.eks. 'norwegian meatballs brown sauce', 'cinnamon rolls', 'creamy salmon pasta')."
   );
 
   return parts.join("\n");
@@ -168,6 +170,7 @@ workflow(
       prepTime: string;
       notes: string;
       tags: readonly string[];
+      imageQuery: string;
     } | null = null;
     let modelUsed = "";
     const feil: string[] = [];
@@ -410,6 +413,7 @@ const ChatRecipeSaveSchema = Schema.Struct({
   notes: Schema.String,
   tags: Schema.Array(Schema.String),
   bookName: Schema.String,
+  imageQuery: Schema.String,
 });
 
 const ChatAgentResultSchema = Schema.Struct({
@@ -503,7 +507,7 @@ function buildChatBrief(payload: {
     "- `reply`: Varmt, konkret svar om mat/oppskrifter/kjøleskap. Prioriter råvarer som snart går ut på dato.",
     "- Bruk handlingsfeltene BARE når brukeren ber om det eller det er tydelig ønsket (ellers tomme lister `[]`):",
     "  - `matpratToImport`: BRUK DENNE når brukeren ber deg finne/hente en oppskrift fra MatPrat.no (f.eks. 'finn oppskrift på pinnekjøtt fra matprat og legg i Julemat'). Oppgi et presist norsk søkeord i `query` (f.eks. 'pinnekjøtt') og navnet på kokeboken i `bookName` (eller '' hvis ingen bok ble spesifisert). Broen henter da den ekte MatPrat-oppskriften automatisk!",
-    "  - `recipesToSave`: Bruk denne hvis brukeren ber deg lage/lagre en egen oppskrift direkte (ikke fra MatPrat). Sett `bookName` til ønsket kokeboknavn eller ''. Gyldig `category`: " + VALID_RECIPE_CATEGORIES.join(", ") + ".",
+    "  - `recipesToSave`: Bruk denne hvis brukeren ber deg lage/lagre en egen oppskrift direkte (ikke fra MatPrat). Lag ALLTID en skikkelig nøyaktig, gjennomarbeidet oppskrift: eksakte norske metriske mål (g, dl, ss, ts, stk) tilpasset et eksakt tall i `servings` (f.eks. '4'), detaljerte nummererte steg med ovnstemperatur (°C), steke-/koketider i minutter og ferdig-tegn, gode kokketips i `notes`, og 2–4 engelske ord i `imageQuery` for å finne et passende hovedbilde. Sett `bookName` til ønsket kokeboknavn eller ''. Gyldig `category`: " + VALID_RECIPE_CATEGORIES.join(", ") + ".",
     "  - `shoppingToAdd`: Legg manglende varer på handlelisten.",
     "  - `pantryToAdd`: Legg inn kjøpte varer i matkammeret (gyldig `category`: " + VALID_PANTRY_CATEGORIES.join(", ") + ").",
     "  - `pantryToDeduct`: Trekk fra eller fjern brukte ingredienser fra matkammeret.",

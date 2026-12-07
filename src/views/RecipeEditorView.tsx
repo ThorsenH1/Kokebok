@@ -1,8 +1,8 @@
-import React, { useRef, useState } from 'react';
-import { ArrowLeft, Camera, Save, ScanLine, Upload, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, Camera, ImagePlus, Loader2, Save, ScanLine, Star, Upload, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useData } from '../contexts/DataContext';
-import { saveRecipe } from '../lib/firestore';
+import { createFindRecipeImageJob, saveRecipe } from '../lib/firestore';
 import { compressImageToBudget, getTotalImageBytes, MAX_RECIPE_IMAGE_BYTES } from '../lib/images';
 import type { AppRoute, RecipeInput } from '../types';
 
@@ -14,7 +14,7 @@ interface RecipeEditorViewProps {
 
 export function RecipeEditorView({ recipeId, prefill, onNavigate }: RecipeEditorViewProps) {
   const { user } = useAuth();
-  const { recipes, books, categories, notify } = useData();
+  const { recipes, books, categories, aiJobs, aiAgentOnline, notify } = useData();
 
   const existing = recipeId ? recipes.find((r) => r.id === recipeId) : undefined;
   const initial = existing || prefill;
@@ -31,9 +31,61 @@ export function RecipeEditorView({ recipeId, prefill, onNavigate }: RecipeEditor
   const [tagsText, setTagsText] = useState(initial?.tags ? initial.tags.join(', ') : '');
   const [images, setImages] = useState<string[]>(initial?.images || []);
   const [saving, setSaving] = useState(false);
+  const [imageJobId, setImageJobId] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
+
+  const activeImageJob = useMemo(
+    () => (imageJobId ? aiJobs.find((j) => j.id === imageJobId) : undefined),
+    [aiJobs, imageJobId]
+  );
+
+  useEffect(() => {
+    if (!activeImageJob) return;
+    if (activeImageJob.status === 'completed' && activeImageJob.foundImageUrl) {
+      const url = activeImageJob.foundImageUrl;
+      setImages((prev) => [url, ...prev.filter((u) => u !== url)]);
+      notify(activeImageJob.progress || 'Fant hovedbilde!', 'success');
+      setImageJobId(null);
+    } else if (activeImageJob.status === 'failed') {
+      notify(activeImageJob.error || 'Fant ikke et passende matbilde', 'warning');
+      setImageJobId(null);
+    }
+  }, [activeImageJob, notify]);
+
+  const handleAutoFindImage = async () => {
+    if (!user?.email) return;
+    if (!name.trim()) {
+      notify('Skriv inn oppskriftsnavnet først så vi vet hvilken rett vi skal finne bilde til', 'warning');
+      return;
+    }
+    try {
+      const id = await createFindRecipeImageJob({
+        uid: user.uid,
+        userEmail: user.email,
+        recipeName: name.trim(),
+      });
+      setImageJobId(id);
+      notify(
+        aiAgentOnline
+          ? `Finner hovedbilde for «${name.trim()}»...`
+          : 'Bildeoppslag lagt i kø til lokal Kokebok-bro er pålogget',
+        'info'
+      );
+    } catch {
+      notify('Kunne ikke starte bildesøk', 'error');
+    }
+  };
+
+  const makeMainImage = (index: number) => {
+    if (index <= 0 || index >= images.length) return;
+    setImages((prev) => {
+      const target = prev[index];
+      return [target, ...prev.filter((_, i) => i !== index)];
+    });
+    notify('Oppdatert hovedbilde (første bilde vises på kortet)', 'info');
+  };
 
   const handleFiles = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
@@ -219,11 +271,27 @@ export function RecipeEditorView({ recipeId, prefill, onNavigate }: RecipeEditor
         </div>
 
         <div className="field">
-          <label>Originalbilder / matbilder</label>
+          <label>Hovedbilde & originalbilder</label>
           <p className="field-hint">
-            Ta vare på bildet av den håndskrevne oppskriften eller retten ({Math.round(getTotalImageBytes(images) / 1024)} / {Math.round(MAX_RECIPE_IMAGE_BYTES / 1024)} KB brukt)
+            Første bilde brukes som hovedbilde i oversikten ({Math.round(getTotalImageBytes(images) / 1024)} / {Math.round(MAX_RECIPE_IMAGE_BYTES / 1024)} KB brukt)
           </p>
           <div className="row">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={handleAutoFindImage}
+              disabled={Boolean(imageJobId)}
+            >
+              {imageJobId ? (
+                <>
+                  <Loader2 size={15} className="spin" /> Finner matbilde...
+                </>
+              ) : (
+                <>
+                  <ImagePlus size={15} /> Finn matbilde automatisk
+                </>
+              )}
+            </button>
             <button
               type="button"
               className="btn btn-secondary btn-sm"
@@ -267,8 +335,22 @@ export function RecipeEditorView({ recipeId, prefill, onNavigate }: RecipeEditor
               {images.map((img, i) => (
                 <div key={i} className="preview-thumb">
                   <img src={img} alt={`Bilde ${i + 1}`} />
+                  {i === 0 ? (
+                    <span className="preview-main-badge">Hovedbilde</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="preview-promote-btn"
+                      onClick={() => makeMainImage(i)}
+                      title="Sett som hovedbilde"
+                      aria-label="Sett som hovedbilde"
+                    >
+                      <Star size={11} />
+                    </button>
+                  )}
                   <button
                     type="button"
+                    className="preview-remove-btn"
                     onClick={() => setImages((prev) => prev.filter((_, idx) => idx !== i))}
                     aria-label="Fjern bilde"
                   >

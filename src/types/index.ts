@@ -216,7 +216,7 @@ export interface AiUsageRecord {
 }
 
 export type AiJobStatus = 'pending' | 'processing' | 'completed' | 'failed';
-export type AiJobType = 'recipe' | 'fridge' | 'chat' | 'matprat_search' | 'matprat_import';
+export type AiJobType = 'recipe' | 'fridge' | 'chat' | 'matprat_search' | 'matprat_import' | 'find_recipe_image';
 
 export interface MatpratSearchResult {
   url: string;
@@ -251,6 +251,7 @@ export interface ParsedRecipeResult {
   prepTime: string;
   notes: string;
   tags: string[];
+  suggestedImageUrl?: string;
 }
 
 export interface FridgeDetectedItem {
@@ -291,6 +292,8 @@ export interface AiJob {
   matpratQuery?: string;
   matpratUrl?: string;
   matpratResults?: MatpratSearchResult[];
+  recipeName?: string;
+  foundImageUrl?: string;
   pantryAddedCount?: number;
   shoppingAddedCount?: number;
   error?: string;

@@ -17,6 +17,7 @@ import {
   getMatpratSitemapUrls,
   searchMatpratCatalog,
 } from './matprat.mjs';
+import { findRecipeMainImage } from './recipe-image.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -281,7 +282,7 @@ async function main() {
     const todayAiCount = snap.docs.filter((d) => {
       const data = d.data();
       const t = data.jobType || 'recipe';
-      if (t === 'matprat_search' || t === 'matprat_import') return false;
+      if (t === 'matprat_search' || t === 'matprat_import' || t === 'find_recipe_image') return false;
       const created = data.createdAt?.toMillis?.() || 0;
       return created >= startOfDay.getTime() && data.status !== 'failed';
     }).length;
@@ -498,6 +499,44 @@ async function main() {
         return;
       }
 
+      if (jobType === 'find_recipe_image') {
+        const recipeName = String(claimed.recipeName || claimed.matpratQuery || '').trim();
+        const found = await findRecipeMainImage(recipeName, String(claimed.imageQuery || ''));
+        if (!found) {
+          await jobRef.update({
+            status: 'failed',
+            error: `Fant ikke et godt matbilde for «${recipeName}». Prøv et enklere rettnavn eller last opp eget bilde.`,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+          return;
+        }
+
+        if (claimed.recipeId) {
+          const rRef = db.collection('users').doc(claimed.uid).collection('recipes').doc(claimed.recipeId);
+          const snap = await rRef.get();
+          if (snap.exists) {
+            const currentImages = Array.isArray(snap.data()?.images) ? snap.data().images : [];
+            const deduped = [found.imageUrl, ...currentImages.filter((u) => u !== found.imageUrl)];
+            await rRef.set(
+              {
+                images: deduped,
+                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+              },
+              { merge: true }
+            );
+          }
+        }
+
+        await jobRef.update({
+          status: 'completed',
+          progress: `Fant hovedbilde (${found.source}) for «${recipeName}»`,
+          foundImageUrl: found.imageUrl,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+        console.log(`[Kokebok Agent] Fant hovedbilde for "${recipeName}" via ${found.source} (0 AI-tokens)`);
+        return;
+      }
+
       // ===== AI JOBS (STRICT GUARDRAILS + CHEAP MODELS ONLY) =====
       if (activeUsers.has(claimed.uid)) {
         await jobRef.update({
@@ -636,14 +675,15 @@ async function main() {
           }
         }
 
-        // 2) Save AI-authored recipes (also supporting bookName!)
+        // 2) Save AI-authored recipes (also supporting bookName + automatic appetizing main photo!)
         for (const r of chatResult.recipesToSave) {
-          const { bookName, ...recipeFields } = r;
+          const { bookName, imageQuery, ...recipeFields } = r;
           const { bookId, resolvedName } = await resolveOrCreateCookbook(claimed.uid, bookName);
+          const photo = await findRecipeMainImage(r.name, imageQuery || '').catch(() => null);
           const rRef = await db.collection('users').doc(claimed.uid).collection('recipes').add({
             ...recipeFields,
             bookId,
-            images: [],
+            images: photo?.imageUrl ? [photo.imageUrl] : [],
             aiGenerated: true,
             createdAt: admin.firestore.FieldValue.serverTimestamp(),
             updatedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -799,14 +839,19 @@ async function main() {
       const output = await waitForOutputFile(outputFile, WORKFLOW_TIMEOUT_MS);
       if (!output.ok) throw new Error(output.error || 'T3 Code kunne ikke tolke oppskriften');
 
-      const recipe = normalizeParsedRecipe(output.recipe);
+      const normalized = normalizeParsedRecipe(output.recipe);
+      const { imageQuery, ...recipe } = normalized;
+      const dishPhoto = await findRecipeMainImage(recipe.name, imageQuery || '').catch(() => null);
+      const finalImages = dishPhoto?.imageUrl
+        ? [dishPhoto.imageUrl, ...images]
+        : images;
       let savedRecipeId = null;
 
       if (claimed.mode === 'auto_save') {
         const recipeRef = await db.collection('users').doc(claimed.uid).collection('recipes').add({
           ...recipe,
           bookId: claimed.bookId || null,
-          images,
+          images: finalImages,
           aiGenerated: true,
           createdAt: admin.firestore.FieldValue.serverTimestamp(),
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -818,7 +863,7 @@ async function main() {
         status: 'completed',
         progress: savedRecipeId ? 'Lagret automatisk i kokeboka!' : 'Klar til forhåndsvisning',
         modelUsed: output.modelUsed || 'T3 Code',
-        result: recipe,
+        result: { ...recipe, ...(dishPhoto?.imageUrl ? { suggestedImageUrl: dishPhoto.imageUrl } : {}) },
         recipeId: savedRecipeId,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       });

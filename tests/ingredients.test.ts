@@ -25,6 +25,23 @@ describe('ingredients scaling and parsing', () => {
     expect(halved).toContain('1½ egg');
   });
 
+  it('scales ranges, mixed fractions, and rounds gram/ml cleanly without scaling temperatures', () => {
+    const raw = '2-3 ss smør\n1 1/2 dl sukker\n400 g mel\nStekes på 200 °C i 25 min';
+    const scaled = scaleIngredients(raw, 1.5);
+    expect(scaled).toContain('3-4½ ss smør');
+    expect(scaled).toContain('2¼ dl sukker');
+    expect(scaled).toContain('600 g mel');
+    expect(scaled).toContain('200 °C');
+    expect(scaled).toContain('25 min');
+  });
+
+  it('scales down cleanly to 1 portion from 4 portions', () => {
+    const scaled = scaleIngredients('500 g kjøttdeig\n2 dl melk\n1 ts salt', 0.25);
+    expect(scaled).toContain('125 g kjøttdeig');
+    expect(scaled).toContain('½ dl melk');
+    expect(scaled).toContain('¼ ts salt');
+  });
+
   it('parses servings from text or numbers', () => {
     expect(parseServings('4 porsjoner')).toBe(4);
     expect(parseServings('12 stk')).toBe(12);

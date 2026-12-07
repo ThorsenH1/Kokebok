@@ -70,6 +70,9 @@ export function normalizeParsedRecipe(raw) {
     prepTime: String(raw.prepTime ?? '').trim().replace(/[^\d-]/g, ''),
     notes: String(raw.notes ?? '').trim(),
     tags,
+    ...(typeof raw.imageQuery === 'string' && raw.imageQuery.trim()
+      ? { imageQuery: raw.imageQuery.trim().slice(0, 80) }
+      : {}),
   };
 }
 
