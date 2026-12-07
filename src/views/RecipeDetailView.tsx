@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
+  CalendarPlus,
+  Check,
   ChefHat,
   Clock,
   Copy,
@@ -12,6 +14,7 @@ import {
   Plus,
   Printer,
   RotateCcw,
+  Scale,
   Share2,
   ShoppingCart,
   Star,
@@ -22,6 +25,7 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { useData } from '../contexts/DataContext';
 import { useWakeLock } from '../hooks/useWakeLock';
+import { getWeekDays } from '../lib/dates';
 import {
   createFindRecipeImageJob,
   deleteRecipe,
@@ -29,6 +33,7 @@ import {
   shareRecipeWithFriend,
 } from '../lib/firestore';
 import {
+  checkIngredientsAgainstPantry,
   extractIngredientLines,
   formatScaledQuantity,
   parseServings,
@@ -37,6 +42,7 @@ import {
 import { CookingModeModal } from '../components/CookingModeModal';
 import { ImageViewerModal } from '../components/ImageViewerModal';
 import { Modal } from '../components/Modal';
+import { UnitConverterModal } from '../components/UnitConverterModal';
 import type { AppRoute } from '../types';
 
 interface RecipeDetailViewProps {
@@ -63,9 +69,13 @@ export function RecipeDetailView({ recipeId, onNavigate }: RecipeDetailViewProps
     categories,
     favorites,
     friends,
+    pantryItems,
+    household,
+    mealPlan,
     aiJobs,
     aiAgentOnline,
     toggleFavorite,
+    updateMealPlan,
     addItemsToShoppingList,
     notify,
   } = useData();
@@ -76,9 +86,13 @@ export function RecipeDetailView({ recipeId, onNavigate }: RecipeDetailViewProps
   const [checkedIng, setCheckedIng] = useState<Set<number>>(new Set());
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const [cookModeOpen, setCookModeOpen] = useState(false);
+  const [converterOpen, setConverterOpen] = useState(false);
+  const [mealPlanModalOpen, setMealPlanModalOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [findingImageJobId, setFindingImageJobId] = useState<string | null>(null);
+
+  const thisWeek = useMemo(() => getWeekDays(0), []);
 
   const wakeLock = useWakeLock(keepAwake && !cookModeOpen);
 
@@ -144,6 +158,19 @@ export function RecipeDetailView({ recipeId, onNavigate }: RecipeDetailViewProps
     () => extractIngredientLines(scaledIngredientsText),
     [scaledIngredientsText]
   );
+
+  const pantryCheck = useMemo(
+    () => checkIngredientsAgainstPantry(ingredientLines, pantryItems),
+    [ingredientLines, pantryItems]
+  );
+
+  const pantryMatchByLine = useMemo(() => {
+    const map = new Map<string, (typeof pantryCheck.items)[number]>();
+    for (const item of pantryCheck.items) {
+      map.set(item.line, item);
+    }
+    return map;
+  }, [pantryCheck]);
 
   const stepLines = useMemo(() => {
     if (!recipe?.instructions.trim()) return [];
@@ -216,13 +243,40 @@ export function RecipeDetailView({ recipeId, onNavigate }: RecipeDetailViewProps
     }
   };
 
-  const handleAddShopping = async () => {
-    const added = await addItemsToShoppingList(ingredientLines);
-    if (added > 0) {
-      notify(`${added} ingredienser lagt til på handlelisten`, 'success');
-    } else {
-      notify('Alle ingrediensene står allerede på handlelisten', 'info');
+  const handleAddShopping = async (onlyMissing = false) => {
+    const targetLines = onlyMissing ? pantryCheck.missingLines : ingredientLines;
+    if (targetLines.length === 0) {
+      notify('Du har allerede alle ingrediensene i kjøleskapet!', 'success');
+      return;
     }
+    const added = await addItemsToShoppingList(targetLines);
+    const listLabel = household ? 'felles handleliste' : 'handlelisten';
+    if (added > 0) {
+      notify(
+        onlyMissing
+          ? `${added} manglende varer lagt til på ${listLabel}`
+          : `${added} ingredienser lagt til på ${listLabel}`,
+        'success'
+      );
+    } else {
+      notify(`Alle varene står allerede på ${listLabel}`, 'info');
+    }
+  };
+
+  const handleAssignToMealPlanDay = async (dateKey: string, dayLabel: string) => {
+    await updateMealPlan({
+      ...mealPlan,
+      [dateKey]: {
+        name: recipe.name,
+        recipeId: recipe.id,
+        ingredients: scaledIngredientsText || recipe.ingredients,
+      },
+    });
+    setMealPlanModalOpen(false);
+    notify(
+      `La «${recipe.name}» på ${dayLabel.toLowerCase()}${household ? ' (synkronisert med husstanden)' : ''}`,
+      'success'
+    );
   };
 
   const handleRotatePersist = async (idx: number, angle: number) => {
@@ -332,6 +386,14 @@ export function RecipeDetailView({ recipeId, onNavigate }: RecipeDetailViewProps
             onClick={() => setCookModeOpen(true)}
           >
             <ChefHat size={16} /> Kokemodus
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => setMealPlanModalOpen(true)}
+            title="Legg til i ukemenyen"
+          >
+            <CalendarPlus size={17} />
           </button>
           <button
             type="button"
@@ -494,12 +556,23 @@ export function RecipeDetailView({ recipeId, onNavigate }: RecipeDetailViewProps
         <section className="card card-pad">
           <div className="row-between">
             <h2 style={{ fontSize: '1.2rem' }}>Ingredienser</h2>
-            <span className="tabular" style={{ fontSize: '0.84rem', color: 'var(--ink-muted)' }}>
-              {servingsDisplay} porsj.
-              {Math.abs(scale - 1) >= 0.01 && (
-                <> · {scaleLabel} (orig. {effectiveBaseServings})</>
-              )}
-            </span>
+            <div className="row" style={{ gap: '0.45rem' }}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm no-print"
+                style={{ padding: '0.25rem 0.55rem', minHeight: 28, fontSize: '0.78rem' }}
+                onClick={() => setConverterOpen(true)}
+                title="Åpne måleomregner (dl ↔ gram, ss, ts, °F/°C)"
+              >
+                <Scale size={14} /> dl ↔ g
+              </button>
+              <span className="tabular" style={{ fontSize: '0.84rem', color: 'var(--ink-muted)' }}>
+                {servingsDisplay} porsj.
+                {Math.abs(scale - 1) >= 0.01 && (
+                  <> · {scaleLabel} (orig. {effectiveBaseServings})</>
+                )}
+              </span>
+            </div>
           </div>
 
           {/* Exact Portion Stepper + Scale Presets */}
@@ -571,33 +644,84 @@ export function RecipeDetailView({ recipeId, onNavigate }: RecipeDetailViewProps
 
           {ingredientDisplayRows.length > 0 ? (
             <>
+              {/* Live Fridge / Pantry Check Ribbon */}
+              {pantryItems.length > 0 && ingredientLines.length > 0 && (
+                <div className={`pantry-check-bar no-print ${pantryCheck.missingLines.length === 0 ? 'all-have' : ''}`}>
+                  <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>
+                    {pantryCheck.missingLines.length === 0
+                      ? '✓ Du har alle ingrediensene i kjøleskapet!'
+                      : `Kjøleskap: har ${pantryCheck.haveCount} av ${ingredientLines.length} · mangler ${pantryCheck.missingLines.length}`}
+                  </span>
+                </div>
+              )}
+
               <ul className="ingredient-list tabular">
-                {ingredientDisplayRows.map((row, i) =>
-                  row.isHeader ? (
-                    <li key={i} className="ingredient-section-header">
-                      {row.text}
-                    </li>
-                  ) : (
+                {ingredientDisplayRows.map((row, i) => {
+                  if (row.isHeader) {
+                    return (
+                      <li key={i} className="ingredient-section-header">
+                        {row.text}
+                      </li>
+                    );
+                  }
+                  const matchInfo = pantryItems.length > 0 ? pantryMatchByLine.get(row.text) : undefined;
+                  return (
                     <li
                       key={i}
                       className={checkedIng.has(i) ? 'checked' : ''}
                       onClick={() => toggleIngredientCheck(i)}
-                      style={{ cursor: 'pointer' }}
+                      style={{ cursor: 'pointer', justifyContent: 'space-between' }}
                     >
-                      <input type="checkbox" checked={checkedIng.has(i)} onChange={() => {}} />
-                      <span>{row.text}</span>
+                      <span className="row" style={{ gap: '0.55rem', flexWrap: 'nowrap', alignItems: 'flex-start' }}>
+                        <input type="checkbox" checked={checkedIng.has(i)} onChange={() => {}} />
+                        <span>{row.text}</span>
+                      </span>
+                      {matchInfo?.have && (
+                        <span className="ing-have-pill no-print" title="Funnet i ditt matkammer/kjøleskap">
+                          <Check size={11} />
+                          {matchInfo.pantryMatch
+                            ? `Har (${matchInfo.pantryMatch.quantity} ${matchInfo.pantryMatch.unit})`
+                            : 'Har'}
+                        </span>
+                      )}
                     </li>
-                  )
-                )}
+                  );
+                })}
               </ul>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm no-print"
-                style={{ width: '100%' }}
-                onClick={handleAddShopping}
-              >
-                <ShoppingCart size={15} /> Legg til på handlelisten
-              </button>
+
+              {pantryItems.length > 0 && pantryCheck.haveCount > 0 ? (
+                <div className="stack-sm no-print">
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    style={{ width: '100%' }}
+                    disabled={pantryCheck.missingLines.length === 0}
+                    onClick={() => handleAddShopping(true)}
+                  >
+                    <ShoppingCart size={15} />{' '}
+                    {pantryCheck.missingLines.length === 0
+                      ? 'Du har alt du trenger!'
+                      : `Legg ${pantryCheck.missingLines.length} manglende i ${household ? 'felles handleliste' : 'handlelisten'}`}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ width: '100%' }}
+                    onClick={() => handleAddShopping(false)}
+                  >
+                    Legg alle {ingredientLines.length} i {household ? 'felles handleliste' : 'handlelisten'}
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm no-print"
+                  style={{ width: '100%' }}
+                  onClick={() => handleAddShopping(false)}
+                >
+                  <ShoppingCart size={15} /> Legg til på {household ? 'felles handleliste' : 'handlelisten'}
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn-ghost btn-sm no-print"
@@ -721,6 +845,43 @@ export function RecipeDetailView({ recipeId, onNavigate }: RecipeDetailViewProps
               </div>
             )}
           </div>
+        </div>
+      </Modal>
+
+      {/* Unit Converter */}
+      <UnitConverterModal open={converterOpen} onClose={() => setConverterOpen(false)} />
+
+      {/* Quick Add to Meal Plan Modal */}
+      <Modal
+        open={mealPlanModalOpen}
+        title={`Legg «${recipe.name}» i ukemenyen`}
+        onClose={() => setMealPlanModalOpen(false)}
+      >
+        <div className="stack-sm">
+          <p className="field-hint" style={{ marginTop: 0 }}>
+            Velg hvilken dag denne uken (uke {thisWeek.weekNumber}) du vil lage denne retten
+            {household ? ` — synkroniseres direkte med ${household.name}` : ''}:
+          </p>
+          {thisWeek.days.map((day) => {
+            const existing = mealPlan[day.dateKey];
+            return (
+              <button
+                key={day.dateKey}
+                type="button"
+                className="btn btn-secondary"
+                style={{ justifyContent: 'space-between' }}
+                onClick={() => handleAssignToMealPlanDay(day.dateKey, day.dayName)}
+              >
+                <span>
+                  <strong>{day.dayName}</strong> {day.dayNumber}. {day.monthLabel}
+                  {day.isToday ? ' (I dag)' : ''}
+                </span>
+                <span style={{ fontSize: '0.8rem', color: 'var(--ink-muted)' }}>
+                  {existing ? `Erstatter: ${existing.name}` : 'Velg'}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </Modal>
 

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   BookOpen,
   CalendarDays,
@@ -6,6 +6,7 @@ import {
   Globe,
   Home,
   Package,
+  Scale,
   ScanLine,
   Settings,
   ShieldCheck,
@@ -18,6 +19,7 @@ import { useData } from '../contexts/DataContext';
 import { useTimer } from '../contexts/TimerContext';
 import { AiChatDock } from './AiChatDock';
 import { TimerModal } from './TimerModal';
+import { UnitConverterModal } from './UnitConverterModal';
 import type { AppRoute } from '../types';
 
 interface LayoutProps {
@@ -45,6 +47,7 @@ export function Layout({
 }: LayoutProps) {
   const { aiAgentOnline, isAiOwner, unreadSocialCount, toasts, dismissToast } = useData();
   const timer = useTimer();
+  const [converterOpen, setConverterOpen] = useState(false);
 
   const isActive = (views: AppRoute['view'][]) => views.includes(route.view);
 
@@ -177,6 +180,11 @@ export function Layout({
             </button>
           )}
 
+          <button type="button" className="nav-item" onClick={() => setConverterOpen(true)} title="Måleomregner (dl ↔ gram)">
+            <Scale size={18} />
+            <span>dl ↔ g</span>
+          </button>
+
           <button type="button" className="nav-item" onClick={timer.openModal} title="Koketimer">
             <Clock size={18} />
             <span>Timer</span>
@@ -255,6 +263,15 @@ export function Layout({
                 <ShieldCheck size={18} />
               </button>
             )}
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setConverterOpen(true)}
+              aria-label="Måleomregner"
+              title="Måleomregner (dl ↔ gram)"
+            >
+              <Scale size={18} />
+            </button>
             <button
               type="button"
               className="icon-btn"
@@ -351,6 +368,7 @@ export function Layout({
       )}
 
       <TimerModal />
+      <UnitConverterModal open={converterOpen} onClose={() => setConverterOpen(false)} />
 
       {/* Toast Notifications */}
       <div className="toast-stack" aria-live="polite">

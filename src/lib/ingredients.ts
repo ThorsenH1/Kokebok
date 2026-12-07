@@ -198,6 +198,106 @@ function extractIngredientKeywords(line: string): string[] {
     .filter((w) => w.length >= 3 && !IGNORED_MATCH_WORDS.has(w));
 }
 
+export interface IngredientPantryCheckItem {
+  line: string;
+  have: boolean;
+  pantryMatch?: PantryItem;
+}
+
+export interface IngredientPantrySummary {
+  items: IngredientPantryCheckItem[];
+  haveCount: number;
+  missingLines: string[];
+}
+
+const BASIC_PANTRY_STAPLES = new Set(['vann', 'kaldt vann', 'varmt vann', 'kokende vann']);
+
+export function checkIngredientsAgainstPantry(
+  lines: string[],
+  pantryItems: PantryItem[]
+): IngredientPantrySummary {
+  const pantryTokens = pantryItems
+    .map((item) => ({
+      item,
+      lower: item.name.toLowerCase().trim(),
+      words: extractIngredientKeywords(item.name),
+    }))
+    .filter((p) => p.lower.length >= 2);
+
+  const items: IngredientPantryCheckItem[] = [];
+  const missingLines: string[] = [];
+  let haveCount = 0;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const lowerLine = trimmed.toLowerCase();
+
+    if (BASIC_PANTRY_STAPLES.has(lowerLine.replace(/^[\d.,½¼¾\s]+(dl|l|ml|ss|ts)?\s*/i, '').trim())) {
+      items.push({ line: trimmed, have: true });
+      haveCount++;
+      continue;
+    }
+
+    const lineWords = extractIngredientKeywords(trimmed);
+    const matched = pantryTokens.find(
+      (p) =>
+        lowerLine.includes(p.lower) ||
+        p.words.some((pw) => lineWords.some((lw) => lw.includes(pw) || pw.includes(lw)))
+    );
+
+    if (matched) {
+      items.push({ line: trimmed, have: true, pantryMatch: matched.item });
+      haveCount++;
+    } else {
+      items.push({ line: trimmed, have: false });
+      missingLines.push(trimmed);
+    }
+  }
+
+  return { items, haveCount, missingLines };
+}
+
+export function findMatchingRecipeByName(name: string, recipes: Recipe[]): Recipe | undefined {
+  const norm = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/æ/g, 'ae')
+      .replace(/ø/g, 'o')
+      .replace(/å/g, 'a')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+
+  const target = norm(name);
+  if (!target) return undefined;
+
+  const exact = recipes.find((r) => norm(r.name) === target);
+  if (exact) return exact;
+
+  const sub = recipes.find((r) => {
+    const rn = norm(r.name);
+    return rn.length >= 4 && (rn.includes(target) || target.includes(rn));
+  });
+  if (sub) return sub;
+
+  const targetWords = target.split(/\s+/).filter((w) => w.length >= 3);
+  if (targetWords.length === 0) return undefined;
+
+  let best: Recipe | undefined;
+  let bestScore = 0;
+  for (const r of recipes) {
+    const rWords = norm(r.name).split(/\s+/).filter((w) => w.length >= 3);
+    if (rWords.length === 0) continue;
+    const overlap = targetWords.filter((w) => rWords.includes(w)).length;
+    const ratio = overlap / Math.max(targetWords.length, rWords.length);
+    if ((overlap >= 2 || (overlap === 1 && targetWords.length === 1 && ratio >= 0.5)) && ratio > bestScore) {
+      bestScore = ratio;
+      best = r;
+    }
+  }
+  return best;
+}
+
 export interface RecipePantryMatch {
   recipe: Recipe;
   matchedCount: number;

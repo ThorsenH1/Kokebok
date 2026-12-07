@@ -511,7 +511,7 @@ function buildChatBrief(payload: {
     "  - `shoppingToAdd`: Legg manglende varer på handlelisten.",
     "  - `pantryToAdd`: Legg inn kjøpte varer i matkammeret (gyldig `category`: " + VALID_PANTRY_CATEGORIES.join(", ") + ").",
     "  - `pantryToDeduct`: Trekk fra eller fjern brukte ingredienser fra matkammeret.",
-    "  - `mealPlanUpdates`: Oppdater ukemenyen (dateKey YYYY-MM-DD).",
+    "  - `mealPlanUpdates`: Oppdater ukemenyen (dateKey YYYY-MM-DD). VIKTIG: Hvis du setter opp nye retter i ukemenyen som brukeren ikke allerede har lagret i kokeboka, lagre dem OGSÅ i `recipesToSave` med nøyaktig samme navn (eller bruk eksakt navn på en av brukerens lagrede oppskrifter) slik at hver dag i ukemenyen automatisk blir klikkbar rett inn til oppskriften!",
     "- `suggestedPrompts`: 2–3 korte oppfølgingsforslag om matlaging."
   );
 

@@ -1,16 +1,22 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowRight,
   Check,
   ChevronLeft,
   ChevronRight,
   Plus,
   Share2,
   ShoppingCart,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { useData } from '../contexts/DataContext';
 import { getWeekDays } from '../lib/dates';
-import { extractIngredientLines } from '../lib/ingredients';
+import {
+  checkIngredientsAgainstPantry,
+  extractIngredientLines,
+  findMatchingRecipeByName,
+} from '../lib/ingredients';
 import { Modal } from '../components/Modal';
 import { HouseholdSyncCard } from '../components/HouseholdSyncCard';
 import type { AppRoute } from '../types';
@@ -26,6 +32,8 @@ export function PlannerShoppingView({
 }: PlannerShoppingViewProps) {
   const {
     recipes,
+    pantryItems,
+    household,
     mealPlan,
     shoppingList,
     updateMealPlan,
@@ -87,12 +95,12 @@ export function PlannerShoppingView({
     for (const day of week.days) {
       const entry = mealPlan[day.dateKey];
       if (!entry) continue;
-      if (entry.recipeId) {
-        const recipe = recipes.find((r) => r.id === entry.recipeId);
-        if (recipe?.ingredients) {
-          lines.push(...extractIngredientLines(recipe.ingredients));
-          continue;
-        }
+      const linked =
+        (entry.recipeId ? recipes.find((r) => r.id === entry.recipeId) : undefined) ||
+        findMatchingRecipeByName(entry.name, recipes);
+      if (linked?.ingredients) {
+        lines.push(...extractIngredientLines(linked.ingredients));
+        continue;
       }
       if (entry.ingredients) {
         lines.push(...extractIngredientLines(entry.ingredients));
@@ -104,13 +112,27 @@ export function PlannerShoppingView({
       return;
     }
 
-    const added = await addItemsToShoppingList(lines);
-    notify(
-      added > 0
-        ? `La til ${added} varer på handlelisten`
-        : 'Alle varene står allerede på handlelisten',
-      'success'
-    );
+    const check = checkIngredientsAgainstPantry(lines, pantryItems);
+    const toAdd = pantryItems.length > 0 ? check.missingLines : lines;
+
+    if (toAdd.length === 0) {
+      notify('Du har allerede alle ingrediensene til ukemenyen i matkammeret!', 'success');
+      return;
+    }
+
+    const added = await addItemsToShoppingList(toAdd);
+    const skipped = lines.length - toAdd.length;
+    const targetLabel = household ? 'felles handleliste' : 'handlelisten';
+    if (added > 0) {
+      notify(
+        skipped > 0
+          ? `La til ${added} manglende varer på ${targetLabel} (hoppet over ${skipped} du allerede har)`
+          : `La til ${added} varer på ${targetLabel}`,
+        'success'
+      );
+    } else {
+      notify(`Alle manglende varer står allerede på ${targetLabel}`, 'info');
+    }
     setTab('shopping');
   };
 
@@ -226,50 +248,86 @@ export function PlannerShoppingView({
             </div>
 
             <button type="button" className="btn btn-primary btn-sm" onClick={handleGenerateShoppingFromWeek}>
-              <ShoppingCart size={15} /> Lag handleliste for uken
+              <ShoppingCart size={15} />{' '}
+              {pantryItems.length > 0 ? 'Legg manglende i handleliste' : 'Lag handleliste for uken'}
             </button>
           </div>
 
           <div className="week-grid">
             {week.days.map((day) => {
               const entry = mealPlan[day.dateKey];
+              const linkedRecipe = entry
+                ? (entry.recipeId ? recipes.find((r) => r.id === entry.recipeId) : undefined) ||
+                  findMatchingRecipeByName(entry.name, recipes)
+                : undefined;
               return (
                 <div key={day.dateKey} className={`day-card ${day.isToday ? 'today' : ''}`}>
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--ink-muted)' }}>
-                      {day.dayName} {day.dayNumber}. {day.monthLabel}
-                      {day.isToday ? ' • I dag' : ''}
-                    </div>
-                    {entry ? (
-                      entry.recipeId ? (
-                        <button
-                          type="button"
-                          onClick={() => onNavigate({ view: 'recipe-detail', recipeId: entry.recipeId! })}
-                          style={{
-                            border: 'none',
-                            background: 'transparent',
-                            padding: 0,
-                            marginTop: '0.2rem',
-                            fontFamily: 'var(--font-display)',
-                            fontWeight: 600,
-                            fontSize: '1.08rem',
-                            color: 'var(--accent)',
-                            textAlign: 'left',
-                          }}
-                        >
-                          {entry.name}
-                        </button>
-                      ) : (
-                        <div style={{ fontWeight: 600, marginTop: '0.2rem' }}>{entry.name}</div>
-                      )
-                    ) : (
-                      <div style={{ color: 'var(--ink-muted)', fontSize: '0.9rem', marginTop: '0.2rem' }}>
-                        Ikke planlagt
-                      </div>
+                  <div className="row" style={{ minWidth: 0, flex: 1, flexWrap: 'nowrap', gap: '0.7rem' }}>
+                    {linkedRecipe?.images?.[0] && (
+                      <button
+                        type="button"
+                        onClick={() => onNavigate({ view: 'recipe-detail', recipeId: linkedRecipe.id })}
+                        style={{
+                          padding: 0,
+                          border: '1px solid var(--border)',
+                          borderRadius: 10,
+                          overflow: 'hidden',
+                          width: 48,
+                          height: 48,
+                          flexShrink: 0,
+                          background: 'var(--bg-subtle)',
+                        }}
+                        title={`Åpne «${linkedRecipe.name}»`}
+                      >
+                        <img
+                          src={linkedRecipe.images[0]}
+                          alt={linkedRecipe.name}
+                          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                        />
+                      </button>
                     )}
+
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--ink-muted)' }}>
+                        {day.dayName} {day.dayNumber}. {day.monthLabel}
+                        {day.isToday ? ' • I dag' : ''}
+                      </div>
+                      {entry ? (
+                        linkedRecipe ? (
+                          <button
+                            type="button"
+                            className="day-recipe-link"
+                            onClick={() => onNavigate({ view: 'recipe-detail', recipeId: linkedRecipe.id })}
+                          >
+                            <span>{entry.name}</span>
+                            <ArrowRight size={14} style={{ flexShrink: 0 }} />
+                          </button>
+                        ) : (
+                          <div style={{ marginTop: '0.2rem' }}>
+                            <div style={{ fontWeight: 600 }}>{entry.name}</div>
+                            <button
+                              type="button"
+                              className="day-ai-create-link"
+                              onClick={() =>
+                                onNavigate({
+                                  view: 'ai-chat',
+                                  initialPrompt: `Lag og lagre en nøyaktig oppskrift på "${entry.name}" i kokeboka mi, og koble den til ukemenyen for ${day.dayName.toLowerCase()} (${day.dateKey}).`,
+                                })
+                              }
+                            >
+                              <Sparkles size={12} /> Lag & koble oppskrift med AI
+                            </button>
+                          </div>
+                        )
+                      ) : (
+                        <div style={{ color: 'var(--ink-muted)', fontSize: '0.9rem', marginTop: '0.2rem' }}>
+                          Ikke planlagt
+                        </div>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="row">
+                  <div className="row" style={{ flexShrink: 0 }}>
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"

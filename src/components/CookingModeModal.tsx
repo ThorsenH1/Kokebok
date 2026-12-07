@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Clock, ListChecks, Sun, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Clock, ListChecks, Scale, Sun, X } from 'lucide-react';
 import { useTimer } from '../contexts/TimerContext';
 import { useWakeLock } from '../hooks/useWakeLock';
 import { extractIngredientLines, scaleIngredients } from '../lib/ingredients';
+import { UnitConverterModal } from './UnitConverterModal';
 import type { Recipe } from '../types';
 
 interface CookingModeModalProps {
@@ -17,6 +18,7 @@ export function CookingModeModal({ open, recipe, scale, servingsLabel, onClose }
   const timer = useTimer();
   const [stepIdx, setStepIdx] = useState(0);
   const [showIngredients, setShowIngredients] = useState(false);
+  const [converterOpen, setConverterOpen] = useState(false);
   const [checkedIng, setCheckedIng] = useState<Set<number>>(new Set());
   const wakeLock = useWakeLock(open);
 
@@ -73,6 +75,9 @@ export function CookingModeModal({ open, recipe, scale, servingsLabel, onClose }
           >
             <ListChecks size={16} />
             {showIngredients ? 'Skjul ingredienser' : 'Ingredienser'}
+          </button>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setConverterOpen(true)}>
+            <Scale size={16} /> dl ↔ g
           </button>
           <button type="button" className="btn btn-secondary btn-sm" onClick={timer.openModal}>
             <Clock size={16} />
@@ -144,6 +149,7 @@ export function CookingModeModal({ open, recipe, scale, servingsLabel, onClose }
           </button>
         )}
       </footer>
+      <UnitConverterModal open={converterOpen} onClose={() => setConverterOpen(false)} />
     </div>
   );
 }

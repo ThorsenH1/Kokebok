@@ -399,8 +399,71 @@ async function main() {
     return { removed: toDelete.length, updated: toUpdate.length };
   }
 
-  async function applyMealPlanUpdates(uid, updates) {
+  function findBestRecipeMatch(mealName, candidates) {
+    const norm = (s) =>
+      String(s ?? '')
+        .toLowerCase()
+        .replace(/æ/g, 'ae')
+        .replace(/ø/g, 'o')
+        .replace(/å/g, 'a')
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+    const target = norm(mealName);
+    if (!target || !Array.isArray(candidates) || candidates.length === 0) return null;
+
+    const exact = candidates.find((r) => norm(r.name) === target);
+    if (exact) return exact;
+
+    const substring = candidates.find((r) => {
+      const rn = norm(r.name);
+      return rn.length >= 4 && (rn.includes(target) || target.includes(rn));
+    });
+    if (substring) return substring;
+
+    const targetWords = target.split(/\s+/).filter((w) => w.length >= 3);
+    if (targetWords.length === 0) return null;
+    let best = null;
+    let bestScore = 0;
+    for (const r of candidates) {
+      const rWords = norm(r.name).split(/\s+/).filter((w) => w.length >= 3);
+      if (rWords.length === 0) continue;
+      const overlap = targetWords.filter((w) => rWords.includes(w)).length;
+      const ratio = overlap / Math.max(targetWords.length, rWords.length);
+      if (overlap >= 2 || (overlap === 1 && targetWords.length === 1 && ratio >= 0.5)) {
+        if (ratio > bestScore) {
+          bestScore = ratio;
+          best = r;
+        }
+      }
+    }
+    return best;
+  }
+
+  async function applyMealPlanUpdates(uid, updates, newlyCreatedRecipes = []) {
     if (!updates || updates.length === 0) return 0;
+
+    // Load user's saved recipes so meal plan entries automatically link to clickable recipeId!
+    const userRecipesSnap = await db.collection('users').doc(uid).collection('recipes').get();
+    const allRecipes = [
+      ...newlyCreatedRecipes,
+      ...userRecipesSnap.docs.map((d) => ({
+        id: d.id,
+        name: String(d.data()?.name ?? ''),
+        ingredients: String(d.data()?.ingredients ?? ''),
+      })),
+    ];
+
+    const buildEntry = (u) => {
+      const matched = findBestRecipeMatch(u.mealName, allRecipes);
+      const entry = {
+        name: matched?.name || u.mealName,
+      };
+      if (matched?.id) entry.recipeId = matched.id;
+      const ing = u.ingredients || matched?.ingredients || '';
+      if (ing) entry.ingredients = ing;
+      return entry;
+    };
+
     const householdId = await getUserHouseholdId(uid);
 
     if (householdId) {
@@ -410,10 +473,7 @@ async function main() {
         const current = hhSnap.data()?.mealPlan || {};
         const next = { ...current };
         for (const u of updates) {
-          next[u.dateKey] = {
-            name: u.mealName,
-            ...(u.ingredients ? { ingredients: u.ingredients } : {}),
-          };
+          next[u.dateKey] = buildEntry(u);
         }
         await hhRef.set({ mealPlan: next, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
         return updates.length;
@@ -425,10 +485,7 @@ async function main() {
     const current = (snap.exists ? snap.data()?.data : null) || {};
     const next = { ...current };
     for (const u of updates) {
-      next[u.dateKey] = {
-        name: u.mealName,
-        ...(u.ingredients ? { ingredients: u.ingredients } : {}),
-      };
+      next[u.dateKey] = buildEntry(u);
     }
     await ref.set({ data: next, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
     return updates.length;
@@ -646,6 +703,7 @@ async function main() {
 
         const chatResult = normalizeChatAgentResult(output.chatResult);
         const executedActions = [];
+        const newlyCreatedRecipes = [];
 
         // 1) Import requested MatPrat.no recipes directly into the specified cookbook!
         for (const req of chatResult.matpratToImport || []) {
@@ -662,6 +720,7 @@ async function main() {
                 createdAt: admin.firestore.FieldValue.serverTimestamp(),
                 updatedAt: admin.firestore.FieldValue.serverTimestamp(),
               });
+              newlyCreatedRecipes.push({ id: rRef.id, name: mpRecipe.name, ingredients: mpRecipe.ingredients || '' });
               executedActions.push({
                 type: 'save_recipe',
                 label: resolvedName
@@ -688,6 +747,7 @@ async function main() {
             createdAt: admin.firestore.FieldValue.serverTimestamp(),
             updatedAt: admin.firestore.FieldValue.serverTimestamp(),
           });
+          newlyCreatedRecipes.push({ id: rRef.id, name: r.name, ingredients: recipeFields.ingredients || '' });
           executedActions.push({
             type: 'save_recipe',
             label: resolvedName ? `Lagret «${r.name}» → ${resolvedName}` : `Lagret «${r.name}»`,
@@ -720,7 +780,7 @@ async function main() {
         }
 
         if (chatResult.mealPlanUpdates.length > 0) {
-          const count = await applyMealPlanUpdates(claimed.uid, chatResult.mealPlanUpdates);
+          const count = await applyMealPlanUpdates(claimed.uid, chatResult.mealPlanUpdates, newlyCreatedRecipes);
           if (count > 0) {
             executedActions.push({
               type: 'set_meal_plan',
