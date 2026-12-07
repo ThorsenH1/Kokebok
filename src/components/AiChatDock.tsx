@@ -7,8 +7,11 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  GripVertical,
   Loader2,
+  Maximize2,
   MessageSquare,
+  Minimize2,
   Package,
   PanelRightClose,
   Send,
@@ -84,6 +87,16 @@ export function AiChatDock({
       setSheetDragY(0);
     }
   }, [open]);
+
+  const isWide = width >= 460;
+  const toggleDesktopWidth = () => {
+    const isTabletPortrait = typeof window !== 'undefined' && window.innerWidth < 1024;
+    if (isWide) {
+      onResize(isTabletPortrait ? 310 : 365);
+    } else {
+      onResize(isTabletPortrait ? 420 : 540);
+    }
+  };
 
   const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
     if (window.innerWidth < 768) return;
@@ -318,7 +331,9 @@ export function AiChatDock({
             }
           }}
         >
-          <span className="ai-dock-resizer-grip" />
+          <span className="ai-dock-resizer-grip">
+            <GripVertical size={13} />
+          </span>
         </div>
         <header className="ai-dock-header">
           <div className="row" style={{ gap: '0.55rem' }}>
@@ -350,6 +365,16 @@ export function AiChatDock({
               aria-label={sheetMode === 'half' ? 'Utvid chatten' : 'Halv skjerm'}
             >
               {sheetMode === 'half' ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+            </button>
+            <button
+              type="button"
+              className="icon-btn ai-width-toggle-btn"
+              style={{ width: 32, height: 32 }}
+              onClick={toggleDesktopWidth}
+              title={isWide ? 'Smalere AI-chat (eller dra kanten til venstre)' : 'Bredere AI-chat (eller dra kanten til venstre)'}
+              aria-label={isWide ? 'Gjør AI-chatten smalere' : 'Gjør AI-chatten bredere'}
+            >
+              {isWide ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
             </button>
             {aiChat.length > 0 && (
               <button

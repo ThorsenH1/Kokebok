@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kokebok-v6.0.0';
+const CACHE_NAME = 'kokebok-v6.1.0';
 const APP_SHELL = ['/', '/index.html', '/manifest.json', '/icons/icon-192.svg'];
 
 self.addEventListener('install', (event) => {
@@ -21,9 +21,14 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== location.origin || event.request.method !== 'GET') return;
 
-  // Network-first for HTML & app assets so updates always arrive cleanly
+  // Network-first (no-cache for navigations) so new deploys appear immediately on reload
+  const req =
+    event.request.mode === 'navigate' || url.pathname === '/' || url.pathname === '/index.html'
+      ? new Request(event.request, { cache: 'no-store' })
+      : event.request;
+
   event.respondWith(
-    fetch(event.request)
+    fetch(req)
       .then((response) => {
         if (response && response.status === 200 && response.type === 'basic') {
           const clone = response.clone();
